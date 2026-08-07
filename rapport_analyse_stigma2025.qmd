@@ -989,7 +989,7 @@ analyser_categoriel <- function(df, exposure, r_id, titre, outcome = "OBSERVANCE
   # cat("\n\n")
   # knitr::asis_output("\n\n")
   cat('\n\n```{=openxml}\n')
-  cat('<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
+  cat('<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
   cat('```\n\n')
 
   # Résumé du test
@@ -1038,6 +1038,10 @@ analyser_categoriel <- function(df, exposure, r_id, titre, outcome = "OBSERVANCE
       sep = ""
     )
   }
+  
+  cat('\n\n```{=openxml}\n')
+  cat('<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
+  cat('```\n\n')
 
   invisible(data.frame(
     R = r_id,
@@ -1108,7 +1112,7 @@ analyser_duree_traitement <- function(df, r_id = "R55", outcome = "OBSERVANCE_GL
   # cat("\n\n###")
   # knitr::asis_output("<br>\n\n")
   cat('\n\n```{=openxml}\n')
-  cat('<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
+  cat('<w:p><w:pPr><w:spacing w:after="120"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
   cat('```\n\n')
 
   wt <- wilcox.test(duree ~ observance, data = d, exact = FALSE, conf.int = FALSE)
@@ -1157,6 +1161,10 @@ analyser_duree_traitement <- function(df, r_id = "R55", outcome = "OBSERVANCE_GL
       " (|r bisérial de rang| = ", fmt_num(abs_r, 3), ").\n\n", sep = ""
     )
   }
+
+  cat('\n\n```{=openxml}\n')
+  cat('<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
+  cat('```\n\n')
 
   invisible(data.frame(
     R = r_id,

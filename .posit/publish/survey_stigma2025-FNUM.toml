@@ -9,6 +9,7 @@ files = [
     "/rapport_analyse_stigma2025.qmd",
     "/.posit/publish/survey_stigma2025-FNUM.toml",
     "/.posit/publish/deployments/deployment-DEN1.toml",
+    "/reference.docx",
 ]
 validate = true
 product_type = "connect_cloud"

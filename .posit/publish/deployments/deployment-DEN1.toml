@@ -5,7 +5,6 @@ server_url = "https://connect.posit.cloud"
 client_version = "2.9.15"
 created_at = "2026-08-07T12:39:49.650Z"
 type = "quarto-static"
-configuration_name = "survey_stigma2025-FNUM"
 id = "019fdc3d-5902-039a-b18c-f7a42ba10528"
 dashboard_url = "https://connect.posit.cloud/conanyobi/content/019fdc3d-5902-039a-b18c-f7a42ba10528"
 direct_url = "https://019fdc3d-5902-039a-b18c-f7a42ba10528.share.connect.posit.cloud"
@@ -17,6 +16,7 @@ files = [
     ".posit/publish/survey_stigma2025-FNUM.toml",
     "rapport_analyse_stigma2025.qmd",
 ]
+configuration_name = "survey_stigma2025-FNUM"
 
 [connect_cloud]
 account_name = "conanyobi"
