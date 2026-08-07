@@ -6,10 +6,10 @@ type = "quarto-static"
 entrypoint = "analyse_plan_officiel_inferentiel.qmd"
 title = "survey_stigma2025"
 files = [
-    "/analyse_plan_officiel.qmd",
     "/analyse_plan_officiel_inferentiel.qmd",
     "/.posit/publish/survey_stigma2025-T8U0.toml",
     "/.posit/publish/deployments/deployment-LN64.toml",
+    "/rapport_analyse_stigma2025.qmd",
 ]
 validate = true
 product_type = "connect_cloud"

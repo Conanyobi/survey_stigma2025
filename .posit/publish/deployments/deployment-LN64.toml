@@ -10,13 +10,11 @@ id = "019fdc1f-366c-f040-2d8d-baad216ea7b0"
 dashboard_url = "https://connect.posit.cloud/conanyobi/content/019fdc1f-366c-f040-2d8d-baad216ea7b0"
 direct_url = "https://019fdc1f-366c-f040-2d8d-baad216ea7b0.share.connect.posit.cloud"
 logs_url = "https://connect.posit.cloud/conanyobi/content/019fdc1f-366c-f040-2d8d-baad216ea7b0/history"
-deployed_at = "2026-08-07T12:07:52.662Z"
-bundle_id = "019fdc1f-3671-6c69-f249-539fffa81ad1"
+deployed_at = "2026-08-07T12:27:01.279Z"
 files = [
     ".posit/publish/deployments/deployment-LN64.toml",
     ".posit/publish/survey_stigma2025-T8U0.toml",
-    "analyse_plan_officiel.qmd",
-    "analyse_plan_officiel_inferentiel.qmd",
+    "rapport_analyse_stigma2025.qmd",
 ]
 
 [connect_cloud]
@@ -28,16 +26,16 @@ type = "quarto-static"
 entrypoint = "analyse_plan_officiel_inferentiel.qmd"
 title = "survey_stigma2025"
 files = [
-    "/analyse_plan_officiel.qmd",
     "/analyse_plan_officiel_inferentiel.qmd",
     "/.posit/publish/survey_stigma2025-T8U0.toml",
     "/.posit/publish/deployments/deployment-LN64.toml",
+    "/rapport_analyse_stigma2025.qmd",
 ]
 validate = true
 product_type = "connect_cloud"
 
 [deployment_error]
-code = "deployFailed"
-message = "Unsupported software version: R version Unknown is not supported. Please update your dependency file to a supported version."
+code = "unknown"
+message = "Unexpected response from the server (404: {\"error\":\"Could not find Content.\",\"error_type\":\"resource_not_found\",\"error_args\":null})"
 operation = "publish"
 

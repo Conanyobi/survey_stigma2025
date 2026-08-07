@@ -4,7 +4,7 @@
   "platform": "4.5.0",
   "metadata": {
     "appmode": "quarto-static",
-    "primary_rmd": "analyse_plan_officiel.qmd",
+    "primary_rmd": "rapport_analyse_stigma2025.qmd",
     "primary_html": null,
     "content_category": null,
     "has_parameters": false
