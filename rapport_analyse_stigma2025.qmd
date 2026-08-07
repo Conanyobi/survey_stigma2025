@@ -1,0 +1,1370 @@
+---
+title: "RAPPORT D'ANALYSE"
+subtitle: "STIGMATISATION ET OBSERVANCE AU TRAITEMENT ANTIRÉTROVIRAL CHEZ LES PVVIH"
+author: "Dr YEBOUE Konan Maxime"
+date: today
+format:
+  docx:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    highlight-style: github
+    fig-width: 8
+    fig-height: 6
+  html:
+    toc: true
+    toc-depth: 3
+    code-fold: true
+    theme: cosmo
+    fig-width: 8
+    fig-height: 6
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+#| include: false
+
+# Configuration générale
+knitr::opts_chunk$set(
+  echo = FALSE, 
+  warning = FALSE, 
+  message = FALSE,
+  fig.width = 8, 
+  fig.height = 6
+)
+
+# Charger les packages nécessaires
+library(dplyr)
+library(ggplot2)
+library(knitr)
+library(flextable)
+library(officer)
+
+# Configuration pour flextable
+set_flextable_defaults(
+  font.family = "Arial",
+  font.size = 10,
+  theme_fun = "theme_booktabs"
+)
+
+# Fonction pour formater les nombres avec virgule décimale
+format_number <- function(x, digits = 1) {
+  if(is.numeric(x)) {
+    formatted <- format(round(x, digits), nsmall = digits, decimal.mark = ",")
+    return(formatted)
+  }
+  return(x)
+}
+
+# Dictionnaire COMPLET des labels des variables (extrait du dictionnaire CSPro)
+var_labels <- list(
+  # Variables administratives
+  "OPERATOR_ID" = "Enquêteur",
+  "CODE" = "Code participant",
+  "NUM_QUESTIONNAIRE" = "Numéro questionnaire",
+  "DATE_ENQUETE" = "Date de l'enquête",
+  "HEURE_ENQUETE" = "Heure de l'enquête",
+  "ID_UNIQUE" = "Identifiant unique",
+  
+  # Variables géographiques
+  "REGION_MILITAIRE" = "Région militaire",
+  "SITE" = "Site de collecte",
+  
+  # Variables sociodémographiques
+  "SEXE" = "Sexe",
+  "AGE" = "Âge",
+  "CLASSES_AGE" = "Classes d'âge",
+  "NIV_EDUC" = "Niveau d'éducation",
+  "NB_PERS_CHARGE" = "Nombre de personnes à charge vivant dans le ménage",
+  "CATEGORIE" = "Catégorie d'enquêté",
+  "SITUATION_PROF" = "Situation professionnelle",
+  "TEMPS_TRAVAIL" = "Temps de travail",
+  
+  # Variables relations et soutien
+  "REL_INTIME_ACTU" = "Êtes-vous dans une relation intime/sexuelle actuellement ?",
+  "PARTENAIRE_PVVIH" = "Votre partenaire vit-il/elle avec le VIH ?",
+  "GRP_SOUTIEN_VIH" = "Faites-vous partie d'un groupe de soutien VIH ?",
+  "BESOINS_FOND" = "Incapacité de combler des besoins fondamentaux",
+  
+  # Variables dépistage et diagnostic
+  "DECISION_DEPIST" = "Décision de dépistage",
+  "RAISON_PRINC" = "Raison principale du dépistage",
+  "HESITATION_DEPIST" = "Hésitation avant le dépistage",
+  "DELAI_DEBUT_TTT" = "Délai avant début du traitement",
+  
+  # Variables état de santé et comorbidités
+  "ACCES_CV_12M" = "Accès à la charge virale dans les 12 derniers mois",
+  "IMPR_ETAT_SANTE" = "Impression sur l'état de santé",
+  "DIAG_TB" = "Diagnostic de tuberculose",
+  "DIAG_HV" = "Diagnostic d'hépatite virale",
+  "DIAG_IST" = "Diagnostic d'IST",
+  "DIAG_TB_MENT" = "Diagnostic de troubles mentaux",
+  "DIAG_MNT" = "Diagnostic de maladies non transmissibles",
+  "DIAG_IOP" = "Diagnostic d'infections opportunistes",
+  "DIAG_ALC_DRG" = "Problèmes d'alcool ou drogues",
+  "DIAG_PEC" = "Prise en charge médicale",
+  
+  # Variables services et soins
+  "SOINS_NON_VIH" = "Soins non liés au VIH",
+  "SITE_PEC_VIH" = "Site de prise en charge VIH",
+  "SERV_TTT" = "Services de traitement",
+  "SERV_INFO" = "Services d'information",
+  "SERV_DEP" = "Services de dépistage",
+  "SERV_SOUTIEN" = "Services de soutien",
+  "SERV_PREV" = "Services de prévention",
+  "SERV_CONSEIL" = "Services de conseil",
+  "SERV_DOSSIERS" = "Gestion des dossiers",
+  
+  # Variables exclusion sociale
+  "EXCL_ACT_SOCIAL" = "Exclusion d'activités sociales",
+  "EXCL_ACT_RELIG" = "Exclusion d'activités religieuses",
+  "EXCL_ACT_FAML" = "Exclusion d'activités familiales",
+  "EXCL_CRIT_FAM" = "Critiques de la famille",
+  "EXCL_CRIT_AUTRES" = "Critiques d'autres personnes",
+  "EXCL_HARCEL_VERB" = "Harcèlement verbal",
+  "EXCL_CHANTAGE" = "Chantage lié au statut VIH",
+  "EXCL_HARC_PHYS" = "Harcèlement physique",
+  "EXCL_REFUS_EMPLOI" = "Refus d'emploi",
+  "EXCL_TRAVAIL_POSTE" = "Discrimination au travail",
+  "EXCL_DISCR_CONJ_ENFTS" = "Discrimination du conjoint/enfants",
+  
+  # Variables stigmatisation
+  "STIG_SERV_SAN_REFUS" = "Refus de services de santé",
+  "STIG_PAS_RAPPORT" = "Conseil de ne pas avoir de relations sexuelles",
+  "STIG_CRIT" = "Commérages à cause de la séropositivité",
+  "STIG_VIOLEN_VERB" = "Violence verbale liée au VIH",
+  "STIG_VIOLEN_PHYS" = "Violence physique liée au VIH",
+  "STIG_CONTACT_PHYS" = "Évitement du contact physique",
+  "STIG_INFO_SANS_CONS" = "Divulgation d'informations sans consentement",
+  "REVEL_STATUT" = "Révélation du statut VIH",
+  
+  # Variables stigmatisation dans les services de santé
+  "SANTE_REFUS_SERV" = "Refus de services de santé",
+  "SANTE_REFUS_DENT" = "Refus de soins dentaires",
+  "SANTE_EVITER_RAPPORT" = "Conseil d'éviter les rapports sexuels",
+  "SANTE_COMMEN_NEG" = "Commentaires négatifs",
+  "SANTE_VIOLEN_VERB" = "Violence verbale dans les services",
+  "SANTE_VIOLEN_PHYS" = "Violence physique dans les services",
+  "SANTE_ABS_CONTACT" = "Absence de contact physique",
+  "SANTE_DIVUL_STATUT" = "Divulgation du statut sans consentement",
+  
+  # Variables vécu et résilience
+  "VECU_STIGMA" = "Vécu de stigmatisation",
+  "RESS_CONF_SOI" = "Ressource: Confiance en soi",
+  "RESS_RESPECT_MOI" = "Ressource: Respect de soi",
+  "RESS_RESPECT_AUTRES" = "Ressource: Respect des autres",
+  "RESS_GEST_STRESS" = "Ressource: Gestion du stress",
+  "RESS_TRV_AMOUR" = "Ressource: Trouver l'amour",
+  "RESS_REAL_OBJ" = "Ressource: Réalisation des objectifs",
+  "RESS_CAP_CONTRIB_COMM" = "Ressource: Contribution à la communauté",
+  "RESS_PRAT_RELIGION" = "Ressource: Pratique religieuse",
+  
+  # Variables choix comportementaux
+  "CHOIX_PAS_RENC" = "Choix: Éviter les rencontres",
+  "CHOIX_EVITER_HOPI" = "Choix: Éviter l'hôpital",
+  "CHOIX_PAS_POSTU_EMPL" = "Choix: Ne pas postuler pour un emploi",
+  "CHOIX_PAS_SOUTIEN_SOCIAL" = "Choix: Éviter le soutien social",
+  "CHOIX_EVITER_FAM_AMIS" = "Choix: Éviter famille et amis",
+  "CHOIX_PAS_SEXE" = "Choix: Éviter les relations sexuelles",
+  
+  # Variables opinions et sentiments
+  "OPIN_DIF_PARLER_SEROP" = "Opinion: Difficulté à parler de séropositivité",
+  "OPIN_ETRE_SALE" = "Opinion: Sentiment d'être sale",
+  "OPIN_COUPABLE" = "Opinion: Sentiment de culpabilité",
+  "OPIN_HONTE" = "Opinion: Sentiment de honte",
+  "OPIN_INUTILE" = "Opinion: Sentiment d'inutilité",
+  "OPIN_CACHE_SEROP" = "Opinion: Cacher la séropositivité",
+  
+  # Variables traitement ARV
+  "DEBUT_TTT" = "Date de début du traitement",
+  "DUREE_TTT" = "Durée du traitement ARV (mois)",
+  "AUTRES_TTT" = "Autres traitements",
+  "PHYTOTHERAPIE" = "Phytothérapie",
+  "DUREE_OUBLI_TTT" = "Durée d'oubli du traitement",
+  
+  # Variables adhérence et observance
+  "ADHERENCE_S_SCORE_1" = "Score d'adhérence subjective 1",
+  "FREQUENCE_OUBLI" = "Fréquence d'oubli du traitement",
+  "ADHERENCE_S_SCORE_2" = "Score d'adhérence subjective 2",
+  "FREQUENCE_PRISE_TTT" = "Fréquence de prise du traitement",
+  "ADHERENCE_S_SCORE_3" = "Score d'adhérence subjective 3",
+  "SCORE_SUBJECTIF" = "Score subjectif global",
+  "ADHERENCE_SUBJECTIVE" = "Adhérence subjective",
+  "PTS_OBSERVANCE_SUBJECT" = "Points d'observance subjective",
+  "SUIVI_CV_12M" = "Suivi charge virale 12 mois",
+  "ADHERENCE_OBJECTIVE" = "Adhérence objective",
+  "PTS_OBSERVANCE_OBJECTIVE" = "Points d'observance objective",
+  "SCORE_OBSERVANCE_GLOB" = "Score d'observance globale",
+  "OBSERVANCE_GLOBALE" = "Observance globale",
+  
+  # Variables Raisons des oublis ou irrégularités au cours des 12 derniers mois
+  "RAISON1_PEUR_DECOUV_STAT" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois liées à la stigmatisation
+: Peur découverte statut",
+  "RAISON1_CRAINT_PROFSANTE" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois liées à la stigmatisation: Crainte professionnels santé",
+  "RAISON1_REFUS_TTT" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois liées à la stigmatisation: Refus traitement",
+  "RAISON1_PAS_PRET" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois liées à la stigmatisation: Pas prêt",
+  "RAISON2_EFF_SECOND" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Effets secondaires",
+  "RAISON2_PB_APPRO_ARV" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Problème approvisionnement ARV",
+  "RAISON2_OUBLI" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Oubli",
+  "RAISON2_MANQ_INFO" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Manque d'information",
+  "RAISON2_DIFF_ACCES_TTT" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Difficultés d'accès traitement",
+  "RAISON2_FACT_PSYCHO" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Facteurs psychologiques",
+  "RAISON2_POLYMEDICATION" = "Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation: Polymédication",
+  "RAISONS_AUTRES" = "Autres raisons"
+)
+
+# Dictionnaire des titres de tableaux basé sur le plan d'analyse sélectionné
+tableau_titles <- list(
+  ## Section 1 : Caractéristiques socio-démographiques (1.1-1.14)
+  "REGION_MILITAIRE" = "Tableau 1.1 : Répartition des PVVIH par Région Militaire",
+  "SITE" = "Tableau 1.2 : Répartition des PVVIH par Site",
+  "SEXE" = "Tableau 1.3 : Répartition des PVVIH par sexe",
+  "AGE" = "Tableau 1.4 : Age",
+  "CLASSES_AGE" = "Tableau 1.5 : Répartition des PVVIH selon les classes d'âges",
+  "NIV_EDUC" = "Tableau 1.6 : Répartition des PVVIH selon le niveau d'éducation",
+  "NB_PERS_CHARGE" = "Tableau 1.7 : Nombre de personnes à charge vivant dans le ménage",
+  "CATEGORIE" = "Tableau 1.8 : Répartition des PVVIH selon la catégorie",
+  "SITUATION_PROF" = "Tableau 1.9 : Répartition des PVVIH selon la situation professionnelle",
+  "TEMPS_TRAVAIL" = "Tableau 1.10 : Répartition des PVVIH selon le temps de travail",
+  "REL_INTIME_ACTU" = "Tableau 1.11 : Répartition des PVVIH selon leur situation de relation intime/sexuelle actuelle",
+  "PARTENAIRE_PVVIH" = "Tableau 1.12 : Répartition des PVVIH selon leur connaissance du statut sérologique de leurs partenaires",
+  "GRP_SOUTIEN_VIH" = "Tableau 1.13 : Répartition des PVVIH selon leur appartenance à un groupe de soutien et/ou un réseau de personnes vivant avec le VIH",
+  "BESOINS_FOND" = "Tableau 1.14 : Répartition des patients selon leur incapacité à combler des besoins fondamentaux (manger, boire, dormir, se soigner, etc.) au cours des 12 derniers mois",
+  
+  ## Section 2 : Interactions avec les services de soins de santé concernant le dépistage et le suivi médical (2.1-2.23)
+  "DECISION_DEPIST" = "Tableau 2.1 : Répartition des PVVIH selon le choix de décision de dépistage VIH",
+  "RAISON_PRINC" = "Tableau 2.2 : Répartition des PVVIH selon la raison principale pour laquelle un test de dépistage du VIH a été réalisé",
+  "HESITATION_DEPIST" = "Tableau 2.3 : Répartition des PVVIH selon leur appréhension à se faire dépister par peur des réactions des autres",
+  "DELAI_DEBUT_TTT" = "Tableau 2.4 : Répartition des PVVIH selon le délai avant le début du traitement (antirétroviral)",
+  "ACCES_CV_12M" = "Tableau 2.5 : Répartition des PVVIH selon leur accès à la charge virale au cours des 12 derniers mois",
+  "IMPR_ETAT_SANTE" = "Tableau 2.6 : Répartition des PVVIH selon leur appréciation de leur état de santé actuel",
+  "DIAG_TB" = "Tableau 2.7 : Répartition des PVVIH ayant reçu un diagnostic de tuberculose au cours des 12 derniers mois",
+  "DIAG_HV" = "Tableau 2.8 : Répartition des PVVIH ayant reçu un diagnostic d'hépatite virale au cours des 12 derniers mois",
+  "DIAG_IST" = "Tableau 2.9 : Répartition des PVVIH ayant reçu un diagnostic d'infections sexuellement transmissibles au cours des 12 derniers mois",
+  "DIAG_TB_MENT" = "Tableau 2.10 : Répartition des PVVIH ayant reçu un diagnostic de trouble de santé mentale au cours des 12 derniers mois",
+  "DIAG_MNT" = "Tableau 2.11 : Répartition des PVVIH ayant reçu un diagnostic de maladie(s) non transmissible(s) au cours des 12 derniers mois",
+  "DIAG_IOP" = "Tableau 2.12 : Répartition des PVVIH ayant reçu un diagnostic d'infections opportunistes au cours des 12 derniers mois",
+  "DIAG_ALC_DRG" = "Tableau 2.13 : Répartition des PVVIH ayant reçu un diagnostic de syndromes de dépendance à l'alcool ou aux drogues au cours des 12 derniers mois",
+  "DIAG_PEC" = "Tableau 2.14 : Répartition des PVVIH dont les affections diagnostiquées ont été prises en charge",
+  "SOINS_NON_VIH" = "Tableau 2.15 : Répartition des PVVIH ayant cherché à obtenir des soins de santé pour des besoins non liés au VIH (p. ex., paludisme, grippe, soins dentaires, vaccinations, blessures, etc.) au cours des 12 derniers mois",
+  "SITE_PEC_VIH" = "Tableau 2.16 : Répartition des PVVIH selon l'endroit habituel de leurs soins et traitements pour le VIH",
+  "SERV_TTT" = "Tableau 2.17 : Répartition des PVVIH pouvant accéder aux services de traitement du VIH sur leur site de prise en charge",
+  "SERV_INFO" = "Tableau 2.18 : Répartition des PVVIH pouvant accéder aux services d'informations sur le VIH sur leur site de prise en charge",
+  "SERV_DEP" = "Tableau 2.19 : Répartition des PVVIH pouvant accéder aux services de soins et de dépistage du VIH sur leur site de prise en charge",
+  "SERV_SOUTIEN" = "Tableau 2.20 : Répartition des PVVIH pouvant accéder aux services de Soutien par les pairs (groupes) sur leur site de prise en charge",
+  "SERV_PREV" = "Tableau 2.21 : Répartition des PVVIH pouvant accéder aux services et produits de prévention sur leur site de prise en charge",
+  "SERV_CONSEIL" = "Tableau 2.22 : Répartition des PVVIH pouvant accéder aux services de conseil en matière d'adhésion au traitement sur leur site de prise en charge",
+  "SERV_DOSSIERS" = "Tableau 2.23 : Répartition des PVVIH pouvant accéder aux services de gestion des dossiers sur leur site de prise en charge",
+  
+  ## Section 3 : Expérience de stigmatisation et de discrimination (3.1-3.48)
+  "EXCL_ACT_SOCIAL" = "Tableau 3.1 : Répartition des PVVIH ayant déjà été exclus des activités ou rencontres sociales (mariages, funérailles, fêtes, clubs) en raison de leur statut sérologique",
+  "EXCL_ACT_RELIG" = "Tableau 3.2 : Répartition des PVVIH ayant déjà été exclus des activités religieuses ou de lieux de culte en raison de leur statut sérologique",
+  "EXCL_ACT_FAML" = "Tableau 3.3 : Répartition des PVVIH ayant déjà été exclus des activités familiales en raison de leur statut sérologique",
+  "EXCL_CRIT_FAM" = "Tableau 3.4 : Répartition des PVVIH ayant déjà eu connaissance de remarques discriminatoires ou de commérages à son sujet de la part de membres de sa famille en raison de leur statut sérologique",
+  "EXCL_CRIT_AUTRES" = "Tableau 3.5 : Répartition des PVVIH ayant déjà eu connaissance de remarques discriminatoires ou de commérages à leur sujet de la part d'autres personnes (au-delà de leur famille) en raison de leur statut sérologique",
+  "EXCL_HARCEL_VERB" = "Tableau 3.6 : Répartition des PVVIH ayant déjà été harcelés verbalement (p. ex., cris, réprimandes ou autre forme de violence verbale) en raison de leur statut sérologique",
+  "EXCL_CHANTAGE" = "Tableau 3.7 : Répartition des PVVIH ayant déjà été victime de chantage en raison de leur statut sérologique",
+  "EXCL_HARC_PHYS" = "Tableau 3.8 : Répartition des PVVIH ayant déjà été harcelés ou blessés physiquement (p. ex., bousculade, coups ou autre forme de violence corporelle) en raison de leur statut sérologique",
+  "EXCL_REFUS_EMPLOI" = "Tableau 3.9 : Répartition des PVVIH ayant déjà été victime de refus d'un emploi ou a déjà perdu une source de revenus ou un travail en raison de leur statut sérologique",
+  "EXCL_TRAVAIL_POSTE" = "Tableau 3.10 : Répartition des PVVIH ayant déjà été victimes de changement de description de leur poste ou de la nature de leur travail ou un refus de promotion en raison de leur statut sérologique",
+  "EXCL_DISCR_CONJ_ENFTS" = "Tableau 3.11 : Répartition des PVVIH ayant déjà été victimes de discrimination subie de la part du /de la conjoint(e), du/des partenaire(s) ou de ses enfants en raison de leur statut sérologique",
+  "STIG_SERV_SAN_REFUS" = "Tableau 3.12 : Répartition des PVVIH ayant déjà vécu un refus de services de santé par le personnel de santé en raison de leur séropositivité",
+  "STIG_PAS_RAPPORT" = "Tableau 3.13 : Répartition des PVVIH ayant déjà été conseillés par le personnel de santé de ne pas avoir de relations sexuelles en raison de leur séropositivité",
+  "STIG_CRIT" = "Tableau 3.14 : Répartition des PVVIH ayant déjà été victime de critiques et commérages par le personnel de santé en raison de leur séropositivité",
+  "STIG_VIOLEN_VERB" = "Tableau 3.15 : Répartition des PVVIH ayant déjà été victimes de violence verbale par le personnel de santé en raison de leur séropositivité",
+  "STIG_VIOLEN_PHYS" = "Tableau 3.16 : Répartition des PVVIH ayant déjà été victimes de violence physique par le personnel de santé en raison de leur séropositivité",
+  "STIG_CONTACT_PHYS" = "Tableau 3.17 : Répartition des PVVIH ayant déjà vécu une expérience dans laquelle le personnel de santé refusait tout contact physique ou prenait des précautions supplémentaires en raison de leur séropositivité",
+  "STIG_INFO_SANS_CONS" = "Tableau 3.18 : Répartition des PVVIH ayant déjà vécu une expérience dans laquelle le personnel de santé a parlé de leur séropositivité à d'autres personnes sans leur consentement",
+  "REVEL_STATUT" = "Tableau 3.19 : Répartition des PVVIH révélant habituellement leur statut sérologique en dehors de leur centre de prise en charge VIH",
+  "SANTE_REFUS_SERV" = "Tableau 3.20 : Répartition des PVVIH ayant au cours des 12 derniers mois vécu un refus des services de santé en raison de leur séropositivité",
+  "SANTE_REFUS_DENT" = "Tableau 3.21 : Répartition des PVVIH ayant au cours des 12 derniers mois vécu un refus de soins dentaires en raison de leur séropositivité",
+  "SANTE_EVITER_RAPPORT" = "Tableau 3.22 : Répartition des PVVIH ayant au cours des 12 derniers mois été conseillés de ne pas avoir de relations sexuelles en raison de leur séropositivité",
+  "SANTE_COMMEN_NEG" = "Tableau 3.23 : Répartition des PVVIH ayant au cours des 12 derniers mois ayant été victimes de commentaires négatifs ou commérages de la part d'agents de santé en raison de leur statut sérologique",
+  "SANTE_VIOLEN_VERB" = "Tableau 3.24 : Répartition des PVVIH ayant au cours des 12 derniers mois été victimes de violence verbale par le personnel de santé en raison de leur séropositivité",
+  "SANTE_VIOLEN_PHYS" = "Tableau 3.25 : Répartition des PVVIH ayant au cours des 12 derniers mois été victimes de violence physique par le personnel de santé en raison de leur séropositivité",
+  "SANTE_ABS_CONTACT" = "Tableau 3.26 : Répartition des PVVIH ayant au cours des 12 derniers mois vécu une expérience dans laquelle le personnel de santé refusait tout contact physique ou prenait des précautions supplémentaires en raison de leur séropositivité",
+  "SANTE_DIVUL_STATUT" = "Tableau 3.27 : Répartition des PVVIH ayant au cours des 12 derniers mois vécu une expérience dans laquelle le personnel de santé a parlé de leur séropositivité à d'autres personnes sans leur consentement",
+  "VECU_STIGMA" = "Tableau 3.28 : Répartition des PVVIH ayant déjà vécu une expérience de stigmatisation ou de discrimination liée à leur statut",
+  "RESS_CONF_SOI" = "Tableau 3.29 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de la confiance en soi en rapport avec leur statut sérologique",
+  "RESS_RESPECT_MOI" = "Tableau 3.30 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis du respect pour eux-mêmes en rapport avec leur statut sérologique",
+  "RESS_RESPECT_AUTRES" = "Tableau 3.31 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de leur capacité à respecter les autres en rapport avec leur statut sérologique",
+  "RESS_GEST_STRESS" = "Tableau 3.32 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de leur capacité à composer avec le stress en rapport avec leur statut sérologique",
+  "RESS_TRV_AMOUR" = "Tableau 3.33 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de leur capacité à trouver l'amour en rapport avec leur statut sérologique",
+  "RESS_REAL_OBJ" = "Tableau 3.34 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de la réalisation de leurs objectifs personnels et/ou professionnels en rapport avec leur statut sérologique",
+  "RESS_CAP_CONTRIB_COMM" = "Tableau 3.35 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de leur capacité de contribuer à leur communauté en rapport avec leur statut sérologique",
+  "RESS_PRAT_RELIGION" = "Tableau 3.36 : Répartition des PVVIH par rapport à leur ressenti vis-à-vis de leur capacité à pratiquer une religion, leur foi, à leur façon en rapport avec leur statut sérologique",
+  "CHOIX_PAS_RENC" = "Tableau 3.37 : Répartition des PVVIH ayant choisi de ne pas participer à des rencontres sociales",
+  "CHOIX_EVITER_HOPI" = "Tableau 3.38 : Répartition des PVVIH ayant évité de se rendre dans un centre de santé ou un hôpital au moment où ils en avaient besoin",
+  "CHOIX_PAS_POSTU_EMPL" = "Tableau 3.39 : Répartition des PVVIH ayant choisi de ne pas postuler un ou des emploi(s)",
+  "CHOIX_PAS_SOUTIEN_SOCIAL" = "Tableau 3.40 : Répartition des PVVIH ayant choisi de ne pas recourir à du soutien social",
+  "CHOIX_EVITER_FAM_AMIS" = "Tableau 3.41 : Répartition des PVVIH ayant décidé de s'isoler de leur famille et/ou de leurs amis",
+  "CHOIX_PAS_SEXE" = "Tableau 3.42 : Répartition des PVVIH ayant décidé de ne pas avoir de relations sexuelles",
+  "OPIN_DIF_PARLER_SEROP" = "Tableau 3.43 : Répartition des PVVIH estimant que parler de leur séropositivité aux gens leur est difficile",
+  "OPIN_ETRE_SALE" = "Tableau 3.44 : Répartition des PVVIH estimant qu'avoir le VIH leur donne l'impression d'être sale",
+  "OPIN_COUPABLE" = "Tableau 3.45 : Répartition des PVVIH se sentant coupable d'avoir le VIH",
+  "OPIN_HONTE" = "Tableau 3.46 : Répartition des PVVIH estimant avoir honte d'avoir le VIH",
+  "OPIN_INUTILE" = "Tableau 3.47 : Répartition des PVVIH s'estimant parfois inutile du fait de leur séropositivité",
+  "OPIN_CACHE_SEROP" = "Tableau 3.48 : Répartition des PVVIH cachant leur séropositivité aux gens",
+  
+  ## Section 4 : Traitement et adhésion thérapeutique (4.1-4.29)
+  "DUREE_TTT" = "Tableau 4.1 : Durée du traitement ARV (mois)",
+  "AUTRES_TTT" = "Tableau 4.2 : Répartition des PVVIH prenant d'autres médicaments pour traiter une pathologie chronique (Diabète, HTA, etc.) en dehors du traitement ARV",
+  "PHYTOTHERAPIE" = "Tableau 4.3 : Répartition des PVVIH ayant recours aux médicaments traditionnels ou phytomédicaments en plus de leurs médicaments conventionnels",
+  "DUREE_OUBLI_TTT" = "Tableau 4.4 : Répartition des PVVIH selon la durée de leur oubli de prendre leurs médicaments contre le VIH pendant au moins un jour au cours des 12 derniers mois",
+  "ADHERENCE_S_SCORE_1" = "Tableau 4.5 : Score 1",
+  "FREQUENCE_OUBLI" = "Tableau 4.6 : Répartition des PVVIH selon la fréquence à laquelle ils trouvent difficile de se rappeler de leur prise de médicaments contre le VIH au cours des 12 derniers mois",
+  "ADHERENCE_S_SCORE_2" = "Tableau 4.7 : Score 2",
+  "FREQUENCE_PRISE_TTT" = "Tableau 4.8 : Répartition des PVVIH selon la fréquence à laquelle ils ont pris leurs médicaments plus de 6 heures après l'heure prévue, au cours des 12 derniers mois",
+  "ADHERENCE_S_SCORE_3" = "Tableau 4.9 : Score 3",
+  "SCORE_SUBJECTIF" = "Tableau 4.10 : Score subjectif",
+  "ADHERENCE_SUBJECTIVE" = "Tableau 4.11 : Répartition des PVVIH selon l'adhérence subjective",
+  "PTS_ADHERENCE_SUBJECT" = "Tableau 4.12 : Répartition des patients selon les points d'observance subjective",
+  "SUIVI_CV_12M" = "Tableau 4.13 : Répartition des PVVIH selon le résultat de leur charge virale au cours des 12 derniers mois",
+  "ADHERENCE_OBJECTIVE" = "Tableau 4.14 : Répartition des PVVIH selon l'adhérence objective",
+  "PTS_ADHERENCE_OBJECTIVE" = "Tableau 4.15 : Répartition des PVVIH selon les points observance objective",
+  "SCORE_OBSERVANCE_GLOB" = "Tableau 4.16 : Répartition des PVVIH selon le Score observance globale",
+  "OBSERVANCE_GLOBALE" = "Tableau 4.17 : Répartition des PVVIH selon l'Observance globale",
+  "RAISON1_PEUR_DECOUV_STAT" = "Tableau 4.18 : Répartition des PVVIH craignant que quelqu'un découvre leur statut VIH",
+  "RAISON1_CRAINT_PROFSAN" = "Tableau 4.19 : Répartition des PVVIH craignant un mauvais traitement de la part des professionnels de la santé",
+  "RAISON1_REFUS_TTT" = "Tableau 4.20 : Répartition des PVVIH qui ont accusé un refus de traitement contre le VIH en raison de leur consommation actuelle de drogue",
+  "RAISON1_PAS_PRET" = "Tableau 4.21 : Répartition des PVVIH estimant ne pas être prêts à faire face à leur infection VIH",
+  "RAISON2_EFF_SECOND" = "Tableau 4.22 : Répartition des PVVIH ayant présenté des effets secondaires qui ont influencé leur capacité à prendre leurs médicaments au cours des 6 derniers mois",
+  "RAISON2_PB_APPRO_ARV" = "Tableau 4.23 : Répartition des PVVIH ayant présenté des difficultés d'approvisionnement en ARV",
+  "RAISON2_OUBLI" = "Tableau 4.24 : Répartition des PVVIH manifestant des oublis sans raison",
+  "RAISON2_MANQ_INFO" = "Tableau 4.25 : Répartition des PVVIH manquant d'informations sur leur traitement",
+  "RAISON2_DIFF_ACCES_TTT" = "Tableau 4.26 : Répartition des PVVIH présentant des difficultés liées à la distance ou à d'accès au centre de traitement",
+  "RAISON2_FACT_PSYCHO" = "Tableau 4.27 : Répartition des PVVIH présentant des facteurs psychologiques et émotionnels",
+  "RAISON2_POLYMEDICATION" = "Tableau 4.28 : Répartition des PVVIH estimant avoir trop de comprimés ou de gélules à prendre",
+  "RAISONS_AUTRES" = "Tableau 4.29 : Liste des autres raisons d'oublis ou irrégularités au cours des 12 derniers mois"
+)
+
+# Fonctions utilitaires
+get_var_label <- function(var_name) {
+  label <- var_labels[[var_name]]
+  if(is.null(label)) return(var_name)
+  return(label)
+}
+
+get_tableau_title <- function(var_name) {
+  title <- tableau_titles[[var_name]]
+  if(is.null(title)) {
+    return(paste("Tableau :", get_var_label(var_name)))
+  }
+  return(title)
+}
+
+# Fonction pour créer des tableaux élégants avec flextable
+create_word_table <- function(data, var_name, add_total = TRUE) {
+  tableau_title <- get_tableau_title(var_name)
+  
+  # Afficher le titre en markdown
+  cat("\n\n**", tableau_title, "**\n\n", sep = "")
+  
+  if(is.factor(data[[var_name]]) || is.character(data[[var_name]])) {
+    # Variable catégorielle
+    table_data <- data %>%
+      count(.data[[var_name]], name = "Effectif") %>%
+      mutate(
+        Pourcentage = paste0(format_number(100 * .data$Effectif / sum(.data$Effectif), 1), " %")
+      ) %>%
+      rename(Modalité = 1)
+    
+    # Remplacer les valeurs manquantes
+    table_data$Modalité[is.na(table_data$Modalité)] <- "Non renseigné"
+    
+    # Ajouter une ligne de total si demandé
+    if(add_total) {
+      total_row <- data.frame(
+        Modalité = "TOTAL",
+        Effectif = sum(table_data$Effectif),
+        Pourcentage = "100,0 %"
+      )
+      names(total_row) <- names(table_data)
+      table_data <- rbind(table_data, total_row)
+    }
+    
+    # Créer le tableau avec flextable - bordures fines
+    ft <- flextable(table_data) %>%
+      align(align = "center", part = "all") %>%
+      align(j = 1, align = "left", part = "body") %>%
+      bold(part = "header") %>%
+      fontsize(size = 9, part = "all") %>%
+      font(fontname = "Arial", part = "all") %>%
+      theme_vanilla() %>%
+      border_remove() %>%
+      hline_top(border = fp_border(color = "#333333", width = 1.5), part = "header") %>%
+      hline_bottom(border = fp_border(color = "#333333", width = 1.5), part = "header") %>%
+      hline_bottom(border = fp_border(color = "#333333", width = 1.5), part = "body") %>%
+      width(j = 1, width = 3.5) %>%
+      width(j = 2, width = 1.5) %>%
+      width(j = 3, width = 1.5) %>%
+      fit_to_width(max_width = 6.5)
+    
+    # Mettre en gras la ligne de total
+    if(add_total) {
+      ft <- ft %>% bold(i = nrow(table_data), bold = TRUE)
+    }
+    
+    # Afficher le tableau
+    cat(flextable_to_rmd(ft))
+    
+    # Ajouter plusieurs sauts de ligne après le tableau pour plus d'espace
+    cat("\n\n&nbsp;\n\n&nbsp;\n\n")
+    
+  } else {
+    # Variable numérique
+    stats_data <- data %>% 
+      summarise(
+        N = sum(!is.na(.data[[var_name]])),
+        Moyenne = format_number(mean(.data[[var_name]], na.rm = TRUE), 2),
+        Médiane = format_number(median(.data[[var_name]], na.rm = TRUE), 2),
+        `Écart-type` = format_number(sd(.data[[var_name]], na.rm = TRUE), 2),
+        Minimum = format_number(min(.data[[var_name]], na.rm = TRUE), 2),
+        Maximum = format_number(max(.data[[var_name]], na.rm = TRUE), 2)
+      )
+    
+    # Transformer en format long
+    stats_long <- data.frame(
+      Statistique = names(stats_data),
+      Valeur = as.character(unlist(stats_data[1,]))
+    )
+    
+    # Créer le tableau avec flextable - bordures fines
+    ft <- flextable(stats_long) %>%
+      align(align = "center", part = "all") %>%
+      align(j = 1, align = "left", part = "body") %>%
+      bold(part = "header") %>%
+      fontsize(size = 9, part = "all") %>%
+      font(fontname = "Arial", part = "all") %>%
+      theme_vanilla() %>%
+      border_remove() %>%
+      hline_top(border = fp_border(color = "#333333", width = 1.5), part = "header") %>%
+      hline_bottom(border = fp_border(color = "#333333", width = 1.5), part = "header") %>%
+      hline_bottom(border = fp_border(color = "#333333", width = 1.5), part = "body") %>%
+      width(j = 1, width = 3.0) %>%
+      width(j = 2, width = 2.5) %>%
+      fit_to_width(max_width = 5.5)
+    
+    # Afficher le tableau
+    cat(flextable_to_rmd(ft))
+    
+    # Ajouter plusieurs sauts de ligne après le tableau pour plus d'espace
+    cat("\n\n&nbsp;\n\n&nbsp;\n\n")
+  }
+}
+```
+
+```{r load-data}
+# Charger le dataset nettoyé
+load("donnees_nettoyees.RData")
+```
+
+# STATISTIQUE DESCRIPTIVE
+
+## Section 1 : Caractéristiques socio-démographiques
+
+```{r section1}
+#| results: asis
+
+# Répartition des PVVIH par Région Militaire
+if("REGION_MILITAIRE" %in% names(data)) {
+  create_word_table(data, "REGION_MILITAIRE")
+}
+
+# Répartition des PVVIH par Site
+if("SITE" %in% names(data)) {
+  create_word_table(data, "SITE")
+}
+
+# Répartition des PVVIH par sexe
+if("SEXE" %in% names(data)) {
+  create_word_table(data, "SEXE")
+}
+
+# Age
+if("AGE" %in% names(data)) {
+  create_word_table(data, "AGE")
+}
+
+# Répartition des PVVIH selon les classes d'âges
+if("CLASSES_AGE" %in% names(data)) {
+  create_word_table(data, "CLASSES_AGE")
+}
+
+# Répartition des PVVIH selon le niveau d'éducation
+if("NIV_EDUC" %in% names(data)) {
+  create_word_table(data, "NIV_EDUC")
+}
+
+# Nombre moyen de personnes à charge vivant dans le ménage
+if("NB_PERS_CHARGE" %in% names(data)) {
+  create_word_table(data, "NB_PERS_CHARGE")
+}
+
+# Répartition des PVVIH selon la catégorie
+if("CATEGORIE" %in% names(data)) {
+  create_word_table(data, "CATEGORIE")
+}
+
+# Répartition des PVVIH selon la situation professionnelle
+if("SITUATION_PROF" %in% names(data)) {
+  create_word_table(data, "SITUATION_PROF")
+}
+
+# Répartition des PVVIH selon le temps de travail
+if("TEMPS_TRAVAIL" %in% names(data)) {
+  create_word_table(data, "TEMPS_TRAVAIL")
+}
+
+# Répartition des PVVIH selon leur situation de relation intime/sexuelle actuelle
+if("REL_INTIME_ACTU" %in% names(data)) {
+  create_word_table(data, "REL_INTIME_ACTU")
+}
+
+# Répartition des PVVIH selon leur connaissance du statut sérologique de leurs partenaires
+if("PARTENAIRE_PVVIH" %in% names(data)) {
+  create_word_table(data, "PARTENAIRE_PVVIH")
+}
+
+# Répartition des PVVIH selon leur appartenance à un groupe de soutien
+if("GRP_SOUTIEN_VIH" %in% names(data)) {
+  create_word_table(data, "GRP_SOUTIEN_VIH")
+}
+
+# Répartition des patients selon leur incapacité à combler des besoins fondamentaux
+if("BESOINS_FOND" %in% names(data)) {
+  create_word_table(data, "BESOINS_FOND")
+}
+```
+
+## Section 2 : Interactions avec les services de soins de santé concernant le dépistage et le suivi médical
+
+```{r section2}
+#| results: asis
+
+# Répartition des PVVIH selon le choix de décision de dépistage VIH
+if("DECISION_DEPIST" %in% names(data)) {
+  create_word_table(data, "DECISION_DEPIST")
+}
+
+# Répartition des PVVIH selon la raison principale pour laquelle un test de dépistage du VIH a été réalisé
+if("RAISON_PRINC" %in% names(data)) {
+  create_word_table(data, "RAISON_PRINC")
+}
+
+# Répartition des PVVIH selon leur appréhension à se faire dépister par peur des réactions des autres
+if("HESITATION_DEPIST" %in% names(data)) {
+  create_word_table(data, "HESITATION_DEPIST")
+}
+
+# Répartition des PVVIH selon le délai avant le début du traitement (antirétroviral)
+if("DELAI_DEBUT_TTT" %in% names(data)) {
+  create_word_table(data, "DELAI_DEBUT_TTT")
+}
+
+# Répartition des PVVIH selon leur accès à la charge virale au cours des 12 derniers mois
+if("ACCES_CV_12M" %in% names(data)) {
+  create_word_table(data, "ACCES_CV_12M")
+}
+
+# Répartition des PVVIH selon leur appréciation de leur état de santé actuel
+if("IMPR_ETAT_SANTE" %in% names(data)) {
+  create_word_table(data, "IMPR_ETAT_SANTE")
+}
+
+# Diagnostics
+if("DIAG_TB" %in% names(data)) {
+  create_word_table(data, "DIAG_TB")
+}
+
+if("DIAG_HV" %in% names(data)) {
+  create_word_table(data, "DIAG_HV")
+}
+
+if("DIAG_IST" %in% names(data)) {
+  create_word_table(data, "DIAG_IST")
+}
+
+if("DIAG_TB_MENT" %in% names(data)) {
+  create_word_table(data, "DIAG_TB_MENT")
+}
+
+if("DIAG_MNT" %in% names(data)) {
+  create_word_table(data, "DIAG_MNT")
+}
+
+if("DIAG_IOP" %in% names(data)) {
+  create_word_table(data, "DIAG_IOP")
+}
+
+if("DIAG_ALC_DRG" %in% names(data)) {
+  create_word_table(data, "DIAG_ALC_DRG")
+}
+
+if("DIAG_PEC" %in% names(data)) {
+  create_word_table(data, "DIAG_PEC")
+}
+
+if("SOINS_NON_VIH" %in% names(data)) {
+  create_word_table(data, "SOINS_NON_VIH")
+}
+
+if("SITE_PEC_VIH" %in% names(data)) {
+  create_word_table(data, "SITE_PEC_VIH")
+}
+```
+
+<!-- ## Accès aux services -->
+
+```{r section2-services}
+#| results: asis
+
+services_vars <- c("SERV_TTT", "SERV_INFO", "SERV_DEP", "SERV_SOUTIEN", 
+                   "SERV_PREV", "SERV_CONSEIL", "SERV_DOSSIERS")
+
+for(var in services_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+## Section 3 : Expérience de stigmatisation et de discrimination
+
+<!-- ## Exclusions sociales -->
+
+```{r section3-exclusions}
+#| results: asis
+
+exclusion_vars <- c("EXCL_ACT_SOCIAL", "EXCL_ACT_RELIG", "EXCL_ACT_FAML",
+                    "EXCL_CRIT_FAM", "EXCL_CRIT_AUTRES", "EXCL_HARCEL_VERB",
+                    "EXCL_CHANTAGE", "EXCL_HARC_PHYS", "EXCL_REFUS_EMPLOI",
+                    "EXCL_TRAVAIL_POSTE", "EXCL_DISCR_CONJ_ENFTS")
+
+for(var in exclusion_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Expériences de stigmatisation ou de discrimination de la part du personnel santé -->
+
+```{r section3-stigma-sante}
+#| results: asis
+
+stigma_vars <- c("STIG_SERV_SAN_REFUS", "STIG_PAS_RAPPORT", "STIG_CRIT",
+                 "STIG_VIOLEN_VERB", "STIG_VIOLEN_PHYS", "STIG_CONTACT_PHYS",
+                 "STIG_INFO_SANS_CONS", "REVEL_STATUT")
+
+for(var in stigma_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Expériences vécues au cours des 12 derniers mois -->
+
+```{r section3-12mois}
+#| results: asis
+
+sante_12m_vars <- c("SANTE_REFUS_SERV", "SANTE_REFUS_DENT", "SANTE_EVITER_RAPPORT",
+                    "SANTE_COMMEN_NEG", "SANTE_VIOLEN_VERB", "SANTE_VIOLEN_PHYS",
+                    "SANTE_ABS_CONTACT", "SANTE_DIVUL_STATUT", "VECU_STIGMA")
+
+for(var in sante_12m_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Ressenti en rapport avec statut sérologique -->
+
+```{r section3-ressources}
+#| results: asis
+
+ressources_vars <- c("RESS_CONF_SOI", "RESS_RESPECT_MOI", "RESS_RESPECT_AUTRES",
+                     "RESS_GEST_STRESS", "RESS_TRV_AMOUR", "RESS_REAL_OBJ",
+                     "RESS_CAP_CONTRIB_COMM", "RESS_PRAT_RELIGION")
+
+for(var in ressources_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Expérience de stigmatisation intériorisée -->
+
+```{r section3-interiorisee}
+#| results: asis
+
+choix_vars <- c("CHOIX_PAS_RENC", "CHOIX_EVITER_HOPI", "CHOIX_PAS_POSTU_EMPL",
+                "CHOIX_PAS_SOUTIEN_SOCIAL", "CHOIX_EVITER_FAM_AMIS", "CHOIX_PAS_SEXE")
+
+for(var in choix_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+
+opinion_vars <- c("OPIN_DIF_PARLER_SEROP", "OPIN_ETRE_SALE", "OPIN_COUPABLE",
+                  "OPIN_HONTE", "OPIN_INUTILE", "OPIN_CACHE_SEROP")
+
+for(var in opinion_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+## Section 4 : Traitement et adhésion thérapeutique
+
+```{r section4-traitement}
+#| results: asis
+
+# Durée de traitement
+if("DUREE_TTT" %in% names(data)) {
+  create_word_table(data, "DUREE_TTT")
+  
+  # Graphique de la durée de traitement
+  #if(any(!is.na(data$DUREE_TTT))) {
+  #  ggplot(data, aes(x = DUREE_TTT)) +
+  #    geom_histogram(bins = 20, fill = "#4472C4", alpha = 0.7, color = "white") +
+  #    labs(
+  #      title = "Distribution de la durée du traitement ARV",
+  #      x = "Durée (mois)",
+  #      y = "Effectif"
+  #    ) +
+  #    theme_minimal() +
+  #    theme(
+  #      plot.title = element_text(hjust = 0.5, size = 14, face = "bold"),
+  #      axis.title = element_text(size = 12),
+  #      axis.text = element_text(size = 10)
+  #    )
+  #}
+}
+
+if("AUTRES_TTT" %in% names(data)) {
+  create_word_table(data, "AUTRES_TTT")
+}
+
+if("PHYTOTHERAPIE" %in% names(data)) {
+  create_word_table(data, "PHYTOTHERAPIE")
+}
+```
+
+<!-- ## Adhérence subjective -->
+
+```{r section4-adherence-subj}
+#| results: asis
+
+adherence_subj_vars <- c("DUREE_OUBLI_TTT", "ADHERENCE_S_SCORE_1", "FREQUENCE_OUBLI",
+                         "ADHERENCE_S_SCORE_2", "FREQUENCE_PRISE_TTT", "ADHERENCE_S_SCORE_3",
+                         "SCORE_SUBJECTIF", "ADHERENCE_SUBJECTIVE", "PTS_OBSERVANCE_SUBJECT")
+
+for(var in adherence_subj_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Adhérence objective -->
+
+```{r section4-adherence-obj}
+#| results: asis
+
+adherence_obj_vars <- c("SUIVI_CV_12M", "ADHERENCE_OBJECTIVE", "PTS_OBSERVANCE_OBJECTIVE",
+                        "SCORE_OBSERVANCE_GLOB", "OBSERVANCE_GLOBALE")
+
+for(var in adherence_obj_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Raisons des oublis ou irrégularités au cours des 12 derniers mois liées à la stigmatisation -->
+
+```{r section4-raisons-liees}
+#| results: asis
+
+raison1_vars <- c("RAISON1_PEUR_DECOUV_STAT", "RAISON1_CRAINT_PROFSANTE",
+                  "RAISON1_REFUS_TTT", "RAISON1_PAS_PRET")
+
+for(var in raison1_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+<!-- ## Raisons des oublis ou irrégularités au cours des 12 derniers mois non liées à la stigmatisation -->
+
+```{r section4-raisons-non-liees}
+#| results: asis
+
+raison2_vars <- c("RAISON2_EFF_SECOND", "RAISON2_PB_APPRO_ARV", "RAISON2_OUBLI",
+                  "RAISON2_MANQ_INFO", "RAISON2_DIFF_ACCES_TTT", "RAISON2_FACT_PSYCHO",
+                  "RAISON2_POLYMEDICATION", "RAISONS_AUTRES")
+
+for(var in raison2_vars) {
+  if(var %in% names(data)) {
+    create_word_table(data, var)
+  }
+}
+```
+
+
+# STATISTIQUE INFERENTIELLE
+
+L'analyse inférentielle évalue l'association entre l'observance globale (`OBSERVANCE_GLOBALE`) et les facteurs prévus aux items R41 à R57 du plan d'analyse. Pour les variables qualitatives, le test du χ² de Pearson est utilisé lorsque les conditions d'application sont satisfaites. En présence d'effectifs théoriques faibles, le test exact de Fisher est utilisé pour les tableaux 2×2 et une version de Fisher avec p-value simulée est utilisée pour les tableaux de dimension supérieure. La taille d'effet est résumée par le V de Cramér. Pour la durée de traitement (R55), variable quantitative, le test de Wilcoxon-Mann-Whitney est retenu comme comparaison robuste entre les deux groupes d'observance. Le seuil de significativité statistique est fixé à 5 % et les tests sont bilatéraux.
+
+```{r inferentiel-fonctions}
+#| include: false
+
+# -------------------------
+# Fonctions d'analyse inférentielle
+# -------------------------
+
+alpha <- 0.05
+set.seed(2025)
+
+# Valeurs textuelles considérées comme non-réponses / non applicables
+modalites_non_analytiques <- c(
+  "pas de réponse", "pas de reponse", "non renseigné", "non renseigne",
+  "non applicable", "ne s'applique pas", "ne s’applique pas", "n/a", "na"
+)
+
+nettoyer_modalite <- function(x) {
+  x_chr <- trimws(as.character(x))
+  x_low <- tolower(x_chr)
+  x_chr[is.na(x) | x_chr == "" | x_low %in% modalites_non_analytiques] <- NA_character_
+  factor(x_chr)
+}
+
+nettoyer_observance <- function(x) {
+  # Conserver seulement les deux catégories analytiques attendues.
+  x_chr <- trimws(as.character(x))
+  x_low <- tolower(x_chr)
+
+  # Les données nettoyées peuvent être codées 0/1 ou déjà étiquetées.
+  out <- rep(NA_character_, length(x_chr))
+  out[x_chr == "1" | grepl("^observant$|bonne observance|observant\\b", x_low)] <- "Observant"
+  out[x_chr == "0" | grepl("non[ -]?observant|mauvaise observance", x_low)] <- "Non observant"
+
+  factor(out, levels = c("Non observant", "Observant"))
+}
+
+fmt_p <- function(p) {
+  if(is.na(p)) return("NA")
+  if(p < 0.001) return("< 0,001")
+  sub("\\.", ",", sprintf("%.3f", p))
+}
+
+fmt_num <- function(x, digits = 1) {
+  out <- rep("NA", length(x))
+  ok <- !is.na(x) & is.finite(as.numeric(x))
+  out[ok] <- sub("\\.", ",", sprintf(paste0("%.", digits, "f"), as.numeric(x[ok])))
+  out
+}
+
+cramers_v <- function(tab) {
+  n <- sum(tab)
+  if(n == 0 || min(dim(tab)) < 2) return(NA_real_)
+  chi <- suppressWarnings(chisq.test(tab, correct = FALSE)$statistic)
+  as.numeric(sqrt(chi / (n * min(nrow(tab) - 1, ncol(tab) - 1))))
+}
+
+qualifier_v <- function(v) {
+  if(is.na(v)) return("non estimable")
+  if(v < 0.10) return("très faible")
+  if(v < 0.30) return("faible")
+  if(v < 0.50) return("modérée")
+  "forte"
+}
+
+choisir_test_categoriel <- function(tab) {
+  chi <- suppressWarnings(chisq.test(tab, correct = FALSE))
+  expected <- chi$expected
+  prop_lt5 <- mean(expected < 5)
+  any_lt1 <- any(expected < 1)
+
+  # Règle usuelle : χ² si aucun effectif théorique <1 et au plus 20 % <5.
+  if(!any_lt1 && prop_lt5 <= 0.20) {
+    return(list(
+      test = "χ² de Pearson",
+      statistic = unname(chi$statistic),
+      df = unname(chi$parameter),
+      p = chi$p.value,
+      note = "Conditions du χ² satisfaites"
+    ))
+  }
+
+  if(all(dim(tab) == c(2, 2))) {
+    ft <- fisher.test(tab)
+    return(list(
+      test = "Test exact de Fisher",
+      statistic = NA_real_,
+      df = NA_real_,
+      p = ft$p.value,
+      note = "Effectifs théoriques faibles : test exact de Fisher"
+    ))
+  }
+
+  # Extension de Fisher pour RxC ; simulation pour éviter les problèmes de calcul exact.
+  ft <- fisher.test(tab, simulate.p.value = TRUE, B = 20000)
+  list(
+    test = "Test exact de Fisher (simulation Monte-Carlo, 20 000 réplications)",
+    statistic = NA_real_,
+    df = NA_real_,
+    p = ft$p.value,
+    note = "Effectifs théoriques faibles : p-valeur simulée"
+  )
+}
+
+creer_tableau_croise <- function(df, exposure, outcome = "OBSERVANCE_GLOBALE") {
+  d <- data.frame(
+    exposition = nettoyer_modalite(df[[exposure]]),
+    observance = nettoyer_observance(df[[outcome]])
+  )
+  d <- d[complete.cases(d), , drop = FALSE]
+  d <- droplevels(d)
+
+  if(nrow(d) == 0 || nlevels(d$exposition) < 2 || nlevels(d$observance) < 2) {
+    return(NULL)
+  }
+
+  tab <- table(d$exposition, d$observance)
+  pct <- prop.table(tab, margin = 1) * 100
+
+  result <- data.frame(
+    Modalité = rownames(tab),
+    `Non observant, n (%)` = paste0(tab[, "Non observant"], " (", sprintf("%.1f", pct[, "Non observant"]), " %)"),
+    `Observant, n (%)` = paste0(tab[, "Observant"], " (", sprintf("%.1f", pct[, "Observant"]), " %)"),
+    Total = rowSums(tab),
+    check.names = FALSE
+  )
+
+  result[] <- lapply(result, function(x) if(is.character(x)) gsub("\\.", ",", x) else x)
+  list(data = d, tab = tab, pct = pct, display = result)
+}
+
+analyser_categoriel <- function(df, exposure, r_id, titre, outcome = "OBSERVANCE_GLOBALE") {
+  # cat("\n\n### ", r_id, " — ", titre, " et Observance", "\n\n", sep = "")
+  cat("\n\n### ", titre, " et Observance", "\n\n", sep = "")
+
+  if(!all(c(exposure, outcome) %in% names(df))) {
+    cat("*Analyse non réalisée : variable absente du jeu de données : `", exposure, "`.*\n\n", sep = "")
+    return(invisible(NULL))
+  }
+
+  obj <- creer_tableau_croise(df, exposure, outcome)
+  if(is.null(obj)) {
+    cat("*Analyse non réalisable : effectif exploitable insuffisant ou absence de variabilité dans l'une des variables.*\n\n")
+    return(invisible(NULL))
+  }
+
+  test <- choisir_test_categoriel(obj$tab)
+  v <- cramers_v(obj$tab)
+
+  ft <- flextable(obj$display) %>%
+    theme_vanilla() %>%
+    bold(part = "header") %>%
+    fontsize(size = 9, part = "all") %>%
+    font(fontname = "Arial", part = "all") %>%
+    align(j = 1, align = "left", part = "body") %>%
+    align(j = 2:ncol(obj$display), align = "center", part = "all") %>%
+    autofit() %>%
+    fit_to_width(max_width = 6.5)
+
+  cat(flextable_to_rmd(ft))
+  # cat("\n\n")
+  # knitr::asis_output("\n\n")
+  cat('\n\n```{=openxml}\n')
+  cat('<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
+  cat('```\n\n')
+
+  # Résumé du test
+  resume <- data.frame(
+    `Test statistique` = test$test,
+    `p-valeur` = fmt_p(test$p),
+    `V de Cramér` = fmt_num(v, 3),
+    `Taille d'effet` = qualifier_v(v),
+    `N analysé` = sum(obj$tab),
+    check.names = FALSE
+  )
+  ft2 <- flextable(resume) %>%
+    theme_vanilla() %>%
+    bold(part = "header") %>%
+    fontsize(size = 9, part = "all") %>%
+    font(fontname = "Arial", part = "all") %>%
+    autofit() %>%
+    fit_to_width(max_width = 6.5)
+  cat(flextable_to_rmd(ft2))
+  cat("\n\n")
+
+  # Interprétation automatisée : direction fondée sur le pourcentage d'observants.
+  pct_obs <- obj$pct[, "Observant"]
+  mod_max <- names(which.max(pct_obs))
+  mod_min <- names(which.min(pct_obs))
+  max_pct <- max(pct_obs)
+  min_pct <- min(pct_obs)
+
+  if(test$p < alpha) {
+    cat(
+      "**Interprétation.** Il existe une association statistiquement significative entre ",
+      tolower(titre), " et observance globale (", test$test, ", p ",
+      ifelse(test$p < 0.001, "< 0,001", paste0("= ", fmt_p(test$p))), "). ",
+      "La proportion d'observants est la plus élevée dans la modalité « ", mod_max,
+      " » (", fmt_num(max_pct, 1), " %) et la plus faible dans la modalité « ", mod_min,
+      " » (", fmt_num(min_pct, 1), " %). La force de l'association est ", qualifier_v(v),
+      " (V de Cramér = ", fmt_num(v, 3), "). Cette association ne permet pas, à elle seule, d'établir un lien causal.\n\n",
+      sep = ""
+    )
+  } else {
+    cat(
+      "**Interprétation.** Aucune association statistiquement significative n'est mise en évidence entre ",
+      tolower(titre), " et observance globale (", test$test, ", p = ", fmt_p(test$p),
+      "). Les écarts observés entre les proportions peuvent être compatibles avec la variabilité d'échantillonnage. ",
+      "La taille d'effet est ", qualifier_v(v), " (V de Cramér = ", fmt_num(v, 3), ").\n\n",
+      sep = ""
+    )
+  }
+
+  invisible(data.frame(
+    R = r_id,
+    Facteur = titre,
+    Variable = exposure,
+    Test = test$test,
+    P = test$p,
+    Effet = v,
+    `Indicateur d'effet` = "V de Cramér",
+    N = sum(obj$tab),
+    Conclusion = ifelse(test$p < alpha, "Association statistiquement significative", "Pas d'association statistiquement significative"),
+    check.names = FALSE
+  ))
+}
+
+analyser_duree_traitement <- function(df, r_id = "R55", outcome = "OBSERVANCE_GLOBALE") {
+  cat("\n\n### ", r_id, " — Durée de traitement et observance globale\n\n", sep = "")
+
+  # Le script descriptif utilise DUREE_TTT (mois), dérivée de DEBUT_TTT.
+  duration_var <- if("DUREE_TTT" %in% names(df)) "DUREE_TTT" else if("DEBUT_TTT" %in% names(df)) "DEBUT_TTT" else NA_character_
+
+  if(is.na(duration_var) || !(outcome %in% names(df))) {
+    cat("*Analyse non réalisée : la durée de traitement ou l'observance globale est absente du jeu de données.*\n\n")
+    return(invisible(NULL))
+  }
+
+  duree <- df[[duration_var]]
+  # DEBUT_TTT peut être une date ; dans ce cas, calculer une durée approximative en mois.
+  if(inherits(duree, "Date")) {
+    duree <- as.numeric(difftime(Sys.Date(), duree, units = "days")) / 30.4375
+  } else if(inherits(duree, c("POSIXct", "POSIXt"))) {
+    duree <- as.numeric(difftime(Sys.time(), duree, units = "days")) / 30.4375
+  } else {
+    duree <- suppressWarnings(as.numeric(as.character(duree)))
+  }
+
+  obs <- nettoyer_observance(df[[outcome]])
+  d <- data.frame(duree = duree, observance = obs)
+  d <- d[complete.cases(d) & is.finite(d$duree), , drop = FALSE]
+  d <- droplevels(d)
+
+  if(nrow(d) < 4 || nlevels(d$observance) < 2) {
+    cat("*Analyse non réalisable : effectif exploitable insuffisant.*\n\n")
+    return(invisible(NULL))
+  }
+
+  desc <- d %>%
+    group_by(observance) %>%
+    summarise(
+      N = n(),
+      Médiane = median(duree),
+      Q1 = quantile(duree, 0.25),
+      Q3 = quantile(duree, 0.75),
+      Moyenne = mean(duree),
+      `Écart-type` = sd(duree),
+      .groups = "drop"
+    ) %>%
+    mutate(
+      `Médiane [Q1–Q3] (mois)` = paste0(fmt_num(Médiane, 1), " [", fmt_num(Q1, 1), "–", fmt_num(Q3, 1), "]"),
+      `Moyenne ± ET (mois)` = paste0(fmt_num(Moyenne, 1), " ± ", fmt_num(`Écart-type`, 1))
+    ) %>%
+    select(Observance = observance, N, `Médiane [Q1–Q3] (mois)`, `Moyenne ± ET (mois)`)
+
+  ft <- flextable(desc) %>%
+    theme_vanilla() %>% bold(part = "header") %>% fontsize(size = 9, part = "all") %>%
+    font(fontname = "Arial", part = "all") %>% autofit() %>% fit_to_width(max_width = 6.5)
+  cat(flextable_to_rmd(ft))
+  # cat("\n\n###")
+  # knitr::asis_output("<br>\n\n")
+  cat('\n\n```{=openxml}\n')
+  cat('<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:t xml:space="preserve"> </w:t></w:r></w:p>\n')
+  cat('```\n\n')
+
+  wt <- wilcox.test(duree ~ observance, data = d, exact = FALSE, conf.int = FALSE)
+
+  # Taille d'effet rank-biserial à partir de U pour deux groupes.
+  lev <- levels(d$observance)
+  n1 <- sum(d$observance == lev[1]); n2 <- sum(d$observance == lev[2])
+  rangs <- rank(d$duree, ties.method = "average")
+  R1 <- sum(rangs[d$observance == lev[1]])
+  U1 <- R1 - n1 * (n1 + 1) / 2
+  r_rb <- 1 - (2 * U1) / (n1 * n2)
+  # Le signe dépend de l'ordre des groupes ; l'amplitude est retenue pour qualifier la force.
+  abs_r <- abs(r_rb)
+  qual_r <- if(abs_r < 0.10) "très faible" else if(abs_r < 0.30) "faible" else if(abs_r < 0.50) "modérée" else "forte"
+
+  resume <- data.frame(
+    `Test statistique` = "Wilcoxon-Mann-Whitney",
+    `p-valeur` = fmt_p(wt$p.value),
+    `r bisérial de rang (|r|)` = fmt_num(abs_r, 3),
+    `Taille d'effet` = qual_r,
+    `N analysé` = nrow(d),
+    check.names = FALSE
+  )
+  ft2 <- flextable(resume) %>% theme_vanilla() %>% bold(part = "header") %>%
+    fontsize(size = 9, part = "all") %>% font(fontname = "Arial", part = "all") %>%
+    autofit() %>% fit_to_width(max_width = 6.5)
+  cat(flextable_to_rmd(ft2))
+  cat("\n\n")
+
+  med_non <- median(d$duree[d$observance == "Non observant"])
+  med_obs <- median(d$duree[d$observance == "Observant"])
+
+  if(wt$p.value < alpha) {
+    cat(
+      "**Interprétation.** La durée de traitement diffère significativement selon l'observance globale ",
+      "(Wilcoxon-Mann-Whitney, p ", ifelse(wt$p.value < 0.001, "< 0,001", paste0("= ", fmt_p(wt$p.value))), "). ",
+      "La médiane est de ", fmt_num(med_obs, 1), " mois chez les observants contre ", fmt_num(med_non, 1),
+      " mois chez les non-observants. L'amplitude de la différence est ", qual_r,
+      " (|r bisérial de rang| = ", fmt_num(abs_r, 3), ").\n\n", sep = ""
+    )
+  } else {
+    cat(
+      "**Interprétation.** Aucune différence statistiquement significative de durée de traitement n'est mise en évidence entre les observants et les non-observants ",
+      "(Wilcoxon-Mann-Whitney, p = ", fmt_p(wt$p.value), "). Les médianes sont respectivement de ",
+      fmt_num(med_obs, 1), " et ", fmt_num(med_non, 1), " mois. L'effet observé est ", qual_r,
+      " (|r bisérial de rang| = ", fmt_num(abs_r, 3), ").\n\n", sep = ""
+    )
+  }
+
+  invisible(data.frame(
+    R = r_id,
+    Facteur = "Durée de traitement",
+    Variable = duration_var,
+    Test = "Wilcoxon-Mann-Whitney",
+    P = wt$p.value,
+    Effet = abs_r,
+    `Indicateur d'effet` = "|r bisérial de rang|",
+    N = nrow(d),
+    Conclusion = ifelse(wt$p.value < alpha, "Différence statistiquement significative", "Pas de différence statistiquement significative"),
+    check.names = FALSE
+  ))
+}
+
+# Stockage des résultats pour la synthèse finale
+resultats_inferentiels <- list()
+ajouter_resultat <- function(x) {
+  if(!is.null(x)) resultats_inferentiels[[length(resultats_inferentiels) + 1]] <<- x
+  invisible(x)
+}
+```
+
+## Facteurs sociodémographiques et observance (R41 à R50)
+
+```{r inferentiel-r41-r50}
+#| results: asis
+
+analyses_r41_r50 <- list(
+  c("SEXE", "R41", "Sexe"),
+  c("CLASSES_AGE", "R42", "Classe d'âge"),
+  c("NIV_EDUC", "R43", "Niveau d'éducation"),
+  c("CATEGORIE", "R44", "Catégorie"),
+  c("SITUATION_PROF", "R45", "Situation professionnelle"),
+  c("TEMPS_TRAVAIL", "R46", "Temps de travail"),
+  c("GRP_SOUTIEN_VIH", "R47", "Appartenance à un groupe de soutien VIH"),
+  c("BESOINS_FOND", "R48", "Incapacité à combler les besoins fondamentaux"),
+  c("DECISION_DEPIST", "R49", "Choix de décision du dépistage VIH"),
+  c("IMPR_ETAT_SANTE", "R50", "Appréciation de l'état de santé actuel")
+)
+
+for(a in analyses_r41_r50) {
+  ajouter_resultat(analyser_categoriel(data, a[1], a[2], a[3]))
+}
+```
+
+## Stigmatisation vécue de la part du personnel de santé et observance (R51)
+
+<!-- Conformément au plan d'analyse (Q27.x), chaque expérience de stigmatisation/discrimination de la part du personnel de santé est testée séparément afin de préserver l'information propre à chaque item. -->
+
+```{r inferentiel-r51}
+#| results: asis
+
+vars_r51 <- c(
+  "STIG_SERV_SAN_REFUS", "STIG_PAS_RAPPORT", "STIG_CRIT", "STIG_VIOLEN_VERB",
+  "STIG_VIOLEN_PHYS", "STIG_CONTACT_PHYS", "STIG_INFO_SANS_CONS"
+)
+
+for(v in vars_r51) {
+  ajouter_resultat(analyser_categoriel(
+    data, v, "R51",
+    paste0("Stigmatisation par le personnel de santé — ", get_var_label(v))
+  ))
+}
+```
+
+## Accès aux soins et services et observance (R52)
+
+<!-- Conformément au plan d'analyse (Q25.x), les possibilités d'accès aux différents services sont analysées item par item. -->
+
+```{r inferentiel-r52}
+#| results: asis
+
+vars_r52 <- c("SERV_TTT", "SERV_INFO", "SERV_DEP", "SERV_SOUTIEN", "SERV_PREV", "SERV_CONSEIL", "SERV_DOSSIERS")
+
+for(v in vars_r52) {
+  ajouter_resultat(analyser_categoriel(
+    data, v, "R52",
+    paste0("Accès aux services — ", get_var_label(v))
+  ))
+}
+```
+
+## Influence du statut sérologique et observance (R53)
+
+<!-- Conformément au plan d'analyse (Q31.x), les huit dimensions du ressenti/influence du statut sont analysées séparément. -->
+
+```{r inferentiel-r53}
+#| results: asis
+
+vars_r53 <- c(
+  "RESS_CONF_SOI", "RESS_RESPECT_MOI", "RESS_RESPECT_AUTRES", "RESS_GEST_STRESS",
+  "RESS_TRV_AMOUR", "RESS_REAL_OBJ", "RESS_CAP_CONTRIB_COMM", "RESS_PRAT_RELIGION"
+)
+
+for(v in vars_r53) {
+  ajouter_resultat(analyser_categoriel(
+    data, v, "R53",
+    paste0("Influence du statut — ", get_var_label(v))
+  ))
+}
+```
+
+## Stigmatisation intériorisée et observance (R54)
+
+<!-- Le plan d'analyse associe R54 aux items Q33.x ; ces six opinions/sentiments de stigmatisation intériorisée sont donc analysés séparément. -->
+
+```{r inferentiel-r54}
+#| results: asis
+
+vars_r54 <- c(
+  "OPIN_DIF_PARLER_SEROP", "OPIN_ETRE_SALE", "OPIN_COUPABLE",
+  "OPIN_HONTE", "OPIN_INUTILE", "OPIN_CACHE_SEROP"
+)
+
+for(v in vars_r54) {
+  ajouter_resultat(analyser_categoriel(
+    data, v, "R54",
+    paste0("Stigmatisation intériorisée — ", get_var_label(v))
+  ))
+}
+```
+
+## Durée de traitement et observance (R55)
+
+```{r inferentiel-r55}
+#| results: asis
+
+ajouter_resultat(analyser_duree_traitement(data, "R55"))
+```
+
+## Autres traitements, phytothérapie et observance (R56 à R57)
+
+```{r inferentiel-r56-r57}
+#| results: asis
+
+ajouter_resultat(analyser_categoriel(
+  data, "AUTRES_TTT", "R56",
+  "Prise d'autres médicaments pour une pathologie chronique"
+))
+
+ajouter_resultat(analyser_categoriel(
+  data, "PHYTOTHERAPIE", "R57",
+  "Recours aux médicaments traditionnels ou phytomédicaments"
+))
+```
+
+<!-- ## Synthèse des analyses inférentielles -->
+
+```{r inferentiel-synthese}
+#| eval: false
+#| results: asis
+
+if(length(resultats_inferentiels) > 0) {
+  synthese <- bind_rows(resultats_inferentiels) %>%
+    group_by(R) %>%
+    mutate(P_BH = p.adjust(P, method = "BH")) %>%
+    ungroup() %>%
+    mutate(
+      `p-valeur` = vapply(P, fmt_p, character(1)),
+      `p ajustée BH` = vapply(P_BH, fmt_p, character(1)),
+      `Taille d'effet` = vapply(Effet, fmt_num, character(1), digits = 3),
+      `Significatif à 5 %` = ifelse(P < alpha, "Oui", "Non"),
+      `Significatif après BH` = ifelse(P_BH < alpha, "Oui", "Non")
+    ) %>%
+    select(
+      R, 
+      Facteur, 
+      Variable, 
+      Test, 
+      `p-valeur`, 
+      `p ajustée BH`, 
+      `Indicateur d'effet`, 
+      `Taille d'effet`, 
+      N, 
+      `Significatif à 5 %`, 
+      `Significatif après BH`, 
+      Conclusion)
+
+  ft <- flextable(synthese) %>%
+    theme_vanilla() %>%
+    bold(part = "header") %>%
+    fontsize(size = 8, part = "all") %>%
+    font(fontname = "Arial", part = "all") %>%
+    align(align = "center", part = "all") %>%
+    align(j = c(2, 3, 4, 12), align = "left", part = "body") %>%
+    autofit() %>%
+    fit_to_width(max_width = 6.5)
+
+  cat(flextable_to_rmd(ft))
+  cat("\n\n")
+
+  n_sig <- sum(synthese$`Significatif à 5 %` == "Oui")
+  n_sig_bh <- sum(synthese$`Significatif après BH` == "Oui")
+  n_tot <- nrow(synthese)
+  # cat(
+  #   "**Lecture globale.** Sur ", n_tot, " comparaisons effectivement réalisables, ", n_sig,
+  #   " sont significatives au seuil nominal de 5 % et ", n_sig_bh,
+  #   " le restent après correction de Benjamini-Hochberg appliquée au sein de chaque item R du plan. ",
+  #   "Les résultats doivent être interprétés conjointement avec les tailles d'effet et les effectifs par modalité, et non sur la seule base de la p-valeur. ",
+  #   "La correction BH est particulièrement utile pour R51 à R54, qui comprennent plusieurs sous-items testés en parallèle.\n\n",
+  #   sep = ""
+  # )
+  cat(
+    "Sur ", n_tot, " comparaisons effectivement réalisables, ", n_sig,
+    " sont significatives au seuil de 5 %. ",
+    "Les résultats doivent être interprétés conjointement avec les tailles d'effet et les effectifs par modalité, et non sur la seule base de la p-value. ",
+    sep = ""
+  )
+}
+```
+
