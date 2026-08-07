@@ -3,13 +3,12 @@
 # https://github.com/posit-dev/publisher/blob/main/docs/configuration.md
 "$schema" = "https://cdn.posit.co/publisher/schemas/posit-publishing-schema-v3.json"
 type = "quarto-static"
-entrypoint = "analyse_plan_officiel_inferentiel.qmd"
+entrypoint = "rapport_analyse_stigma2025.qmd"
 title = "survey_stigma2025"
 files = [
-    "/analyse_plan_officiel_inferentiel.qmd",
-    "/.posit/publish/survey_stigma2025-T8U0.toml",
-    "/.posit/publish/deployments/deployment-LN64.toml",
     "/rapport_analyse_stigma2025.qmd",
+    "/.posit/publish/survey_stigma2025-FNUM.toml",
+    "/.posit/publish/deployments/deployment-DEN1.toml",
 ]
 validate = true
 product_type = "connect_cloud"
