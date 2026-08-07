@@ -5,6 +5,7 @@ author: "Dr YEBOUE Konan Maxime"
 date: "2026-07-26"
 format:
   docx:
+    reference-doc: reference.docx
     toc: false
     toc-depth: 3
     number-sections: true
