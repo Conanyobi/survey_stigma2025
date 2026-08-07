@@ -925,7 +925,7 @@ choisir_test_categoriel <- function(tab) {
     statistic = NA_real_,
     df = NA_real_,
     p = ft$p.value,
-    note = "Effectifs théoriques faibles : p-valeur simulée"
+    note = "Effectifs théoriques faibles : p-value simulée"
   )
 }
 
@@ -994,7 +994,7 @@ analyser_categoriel <- function(df, exposure, r_id, titre, outcome = "OBSERVANCE
   # Résumé du test
   resume <- data.frame(
     `Test statistique` = test$test,
-    `p-valeur` = fmt_p(test$p),
+    `p-value` = fmt_p(test$p),
     `V de Cramér` = fmt_num(v, 3),
     `Taille d'effet` = qualifier_v(v),
     `N analysé` = sum(obj$tab),
@@ -1125,7 +1125,7 @@ analyser_duree_traitement <- function(df, r_id = "R55", outcome = "OBSERVANCE_GL
 
   resume <- data.frame(
     `Test statistique` = "Wilcoxon-Mann-Whitney",
-    `p-valeur` = fmt_p(wt$p.value),
+    `p-value` = fmt_p(wt$p.value),
     `r bisérial de rang (|r|)` = fmt_num(abs_r, 3),
     `Taille d'effet` = qual_r,
     `N analysé` = nrow(d),
@@ -1315,7 +1315,7 @@ if(length(resultats_inferentiels) > 0) {
     mutate(P_BH = p.adjust(P, method = "BH")) %>%
     ungroup() %>%
     mutate(
-      `p-valeur` = vapply(P, fmt_p, character(1)),
+      `p-value` = vapply(P, fmt_p, character(1)),
       `p ajustée BH` = vapply(P_BH, fmt_p, character(1)),
       `Taille d'effet` = vapply(Effet, fmt_num, character(1), digits = 3),
       `Significatif à 5 %` = ifelse(P < alpha, "Oui", "Non"),
@@ -1326,7 +1326,7 @@ if(length(resultats_inferentiels) > 0) {
       Facteur, 
       Variable, 
       Test, 
-      `p-valeur`, 
+      `p-value`, 
       `p ajustée BH`, 
       `Indicateur d'effet`, 
       `Taille d'effet`, 
@@ -1355,7 +1355,7 @@ if(length(resultats_inferentiels) > 0) {
   #   "**Lecture globale.** Sur ", n_tot, " comparaisons effectivement réalisables, ", n_sig,
   #   " sont significatives au seuil nominal de 5 % et ", n_sig_bh,
   #   " le restent après correction de Benjamini-Hochberg appliquée au sein de chaque item R du plan. ",
-  #   "Les résultats doivent être interprétés conjointement avec les tailles d'effet et les effectifs par modalité, et non sur la seule base de la p-valeur. ",
+  #   "Les résultats doivent être interprétés conjointement avec les tailles d'effet et les effectifs par modalité, et non sur la seule base de la p-value. ",
   #   "La correction BH est particulièrement utile pour R51 à R54, qui comprennent plusieurs sous-items testés en parallèle.\n\n",
   #   sep = ""
   # )
