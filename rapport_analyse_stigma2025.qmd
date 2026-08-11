@@ -458,9 +458,57 @@ create_word_table <- function(data, var_name, add_total = TRUE) {
 }
 ```
 
+```{r}
+#| eval: false
+# Recalculer le score d'adherence subjective
+
+# data <- data %>%
+#   mutate(
+#     across(
+#       c(ADHERENCE_S_SCORE_1, ADHERENCE_S_SCORE_2, ADHERENCE_S_SCORE_3),
+#       as.integer
+#     ),
+    
+#     SCORE_SUBJECTIF = if_else(
+#       if_any(
+#         c(ADHERENCE_S_SCORE_1, ADHERENCE_S_SCORE_2, ADHERENCE_S_SCORE_3),
+#         is.na
+#       ),
+#       NA_integer_,
+#       ADHERENCE_S_SCORE_1 +
+#         ADHERENCE_S_SCORE_2 +
+#         ADHERENCE_S_SCORE_3
+#     )
+#   )
+
+# save(data, file = "donnees_nettoyees.RData")
+```
 ```{r load-data}
 # Charger le dataset nettoyé
 load("donnees_nettoyees.RData")
+
+# Recalculer le score d'adherence subjective
+
+data <- data %>%
+  mutate(
+    across(
+      c(ADHERENCE_S_SCORE_1, ADHERENCE_S_SCORE_2, ADHERENCE_S_SCORE_3),
+      as.integer
+    ),
+    
+    SCORE_SUBJECTIF = if_else(
+      if_any(
+        c(ADHERENCE_S_SCORE_1, ADHERENCE_S_SCORE_2, ADHERENCE_S_SCORE_3),
+        is.na
+      ),
+      NA_integer_,
+      ADHERENCE_S_SCORE_1 +
+        ADHERENCE_S_SCORE_2 +
+        ADHERENCE_S_SCORE_3
+    )
+  )
+
+save(data, file = "donnees_nettoyees.RData")
 ```
 
 # STATISTIQUE DESCRIPTIVE
