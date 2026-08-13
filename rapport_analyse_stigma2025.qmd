@@ -3,6 +3,7 @@ title: "RAPPORT D'ANALYSE"
 subtitle: "STIGMATISATION ET OBSERVANCE AU TRAITEMENT ANTIRÉTROVIRAL CHEZ LES PVVIH"
 author: "Dr YEBOUE Konan Maxime"
 date: "2026-07-26"
+lang: fr
 format:
   docx:
     reference-doc: reference.docx
