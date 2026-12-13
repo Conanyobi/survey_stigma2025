@@ -36,7 +36,8 @@ execute:
 # ===========================================================================
 
 pkgs <- c("dplyr", "flextable", "officer", "jsonlite", "logistf", "psych", "car",
-          "sandwich", "MASS", "ggplot2", "writexl", "rmarkdown", "ragg")
+          "sandwich", "MASS", "ggplot2", "rmarkdown", "ragg")
+# writexl n'est pas exigé ici : il ne sert qu'à l'export Excel (bloc « export »)
 manquants <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
 if(length(manquants) > 0) stop("Packages manquants : ", paste(manquants, collapse = ", "))
 
@@ -1236,8 +1237,10 @@ montrer(intersect(paste0("A", 1:9), names(TAB)))
 
 # Excel : un onglet par tableau
 ordre_tab <- intersect(c(paste0("T", 1:6), paste0("S", 1:10), paste0("A", 1:9)), names(TAB))
-writexl::write_xlsx(lapply(TAB[ordre_tab], `[[`, "df"),
-                    file.path(DIR_SORTIES, paste0(format(Sys.Date(), "%Y-%m-%d"), "_Tableaux_article1_stigmatisation.xlsx")))
+if(requireNamespace("writexl", quietly = TRUE)) {
+  writexl::write_xlsx(lapply(TAB[ordre_tab], `[[`, "df"),
+                      file.path(DIR_SORTIES, paste0(format(Sys.Date(), "%Y-%m-%d"), "_Tableaux_article1_stigmatisation.xlsx")))
+} else message("writexl absent : export Excel ignoré.")
 
 # Word séparés : (1) tableaux et figures de l'article ; (2) tableaux complémentaires
 exporter_word <- function(ids, fichier, figures = list()) {
