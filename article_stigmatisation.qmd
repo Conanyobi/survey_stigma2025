@@ -1,0 +1,1268 @@
+---
+title: "RAPPORT D'ANALYSE STATISTIQUE"
+subtitle: "Ampleur, formes et facteurs associés à la stigmatisation liée au VIH chez les PVVIH suivies dans les formations sanitaires des Armées en Côte d'Ivoire"
+author: "Dr YEBOUE Konan Maxime"
+date: today
+lang: fr
+format:
+  docx:
+    reference-doc: reference.docx
+    toc: false
+    number-sections: true
+    fig-width: 6.5
+    fig-height: 5
+    fig-dpi: 300
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r setup}
+#| include: false
+
+# ===========================================================================
+# ARTICLE 1 : stigmatisation liée au VIH (outcome principal : stigmatisation intériorisée)
+#
+# Tout est recalculé à partir de la base source (stigma2025data.RData).
+# Le document contient, dans l'ordre :
+#   1. Méthodes et 2. Résultats : textes prêts à coller, chiffres calculés automatiquement
+#   2. Tableaux 1–6 et Figures 1–2 de l'article
+#   3. Tableaux complémentaires (Tableaux S1–S10)
+#   4. Annexe de contrôle pour l'équipe (à ne pas publier)
+# Fichiers séparés (dossier DIR_SORTIES) :
+#   - Word « tableaux et figures de l'article » et Word « tableaux complémentaires »
+#   - Excel de tous les tableaux ; figures en PNG, TIFF et PDF ; données des figures en CSV
+# ===========================================================================
+
+pkgs <- c("dplyr", "flextable", "officer", "jsonlite", "logistf", "psych", "car",
+          "sandwich", "MASS", "ggplot2", "writexl", "rmarkdown", "ragg")
+manquants <- pkgs[!vapply(pkgs, requireNamespace, logical(1), quietly = TRUE)]
+if(length(manquants) > 0) stop("Packages manquants : ", paste(manquants, collapse = ", "))
+
+# flextable a besoin de pandoc : utiliser celui de Quarto s'il n'est pas visible depuis R
+if(!rmarkdown::pandoc_available("2")) {
+  qb <- Sys.getenv("QUARTO_BIN_PATH")
+  if(nzchar(qb)) {
+    pb <- list.files(file.path(qb, "tools"), pattern = "^pandoc$", recursive = TRUE, full.names = TRUE)
+    if(length(pb) > 0) Sys.setenv(RSTUDIO_PANDOC = dirname(pb[1]))
+  }
+}
+
+library(dplyr)
+library(flextable)
+library(officer)
+library(ggplot2)
+
+set_flextable_defaults(font.family = "Arial", font.size = 9)
+set.seed(2025)
+
+# --- Paramètres --------------------------------------------------------------
+FICHIER_SOURCE  <- "stigma2025data.RData"      # base source
+FICHIER_DICO    <- "dico_stigma.dcf"            # dictionnaire CSPro
+FICHIER_LISTE   <- "donnees_nettoyees.RData"    # sert UNIQUEMENT à fournir la liste des 213 identifiants
+DIR_SORTIES     <- "sorties_article_stigmatisation"
+POPULATION      <- "liste_validee"              # ou "criteres_recalcules"
+
+ALPHA           <- 0.05
+SEUIL_SELECTION <- 0.20      # p bivarié pour ajouter une variable au modèle
+MIN_CELLULE     <- 5         # effectif minimal (cas et non-cas) par modalité
+VIF_SEUIL       <- 5
+B_BOOT          <- 2000      # bootstrap de l'IC95 % du KR-20
+
+# Variables imposées dans le modèle principal
+OBLIGATOIRES <- c("AGE10", "SEXE_R", "UNIFORME", "EDUC3", "VULN_ECO", "GRP_SOUTIEN")
+
+# Critères d'éligibilité (contrôle de la population)
+AGE_MIN <- 18; DUREE_ARV_MIN <- 12; NB_MIN_RENSEIGNES <- 3; JOUR_MOIS_ANNEE_SEULE <- "01/01"
+
+if(!dir.exists(DIR_SORTIES)) dir.create(DIR_SORTIES)
+
+# --- Mise en forme des nombres -----------------------------------------------
+virg <- function(s) sub("\\.", ",", s)
+fmt_num <- function(x, d = 1) {
+  out <- rep("—", length(x)); ok <- !is.na(x) & is.finite(x)
+  out[ok] <- virg(sprintf(paste0("%.", d, "f"), x[ok])); out
+}
+# p exacte : 3 décimales ; 2 chiffres significatifs sous 0,001 ; « < 0,0001 » au-delà
+fmt_p <- function(p) vapply(p, function(x) {
+  if(is.na(x)) return("")
+  if(x < 1e-4) return("< 0,0001")
+  if(x < 0.001) return(virg(format(signif(x, 2), scientific = FALSE)))
+  virg(sprintf("%.3f", x))
+}, character(1))
+p_txt <- function(p) { s <- fmt_p(p); ifelse(startsWith(s, "<"), paste("p", s), paste("p =", s)) }
+fmt_or <- function(or, lo, hi) ifelse(is.na(or), "—", paste0(fmt_num(or, 2), " [", fmt_num(lo, 2), "–", fmt_num(hi, 2), "]"))
+fmt_npct <- function(n, N) paste0(n, " (", fmt_num(100 * n / N), ")")
+ic_wilson <- function(x, n, z = qnorm(0.975)) {
+  if(is.na(n) || n == 0) return(c(NA_real_, NA_real_))
+  p <- x / n; c0 <- (p + z^2 / (2 * n)) / (1 + z^2 / n)
+  h <- z * sqrt(p * (1 - p) / n + z^2 / (4 * n^2)) / (1 + z^2 / n)
+  c(max(0, c0 - h), min(1, c0 + h))
+}
+fmt_ic <- function(x, n) { ic <- ic_wilson(x, n); paste0(fmt_num(100 * ic[1]), "–", fmt_num(100 * ic[2])) }
+fmt_prop_ic <- function(x, n) if(is.na(n) || n == 0) "—" else paste0(fmt_num(100 * x / n), " [", fmt_ic(x, n), "]")
+# Pour le texte : « 55,4 % (IC95 % : 48,7–61,9) »
+txt_prop <- function(x, n) paste0(fmt_num(100 * x / n), " % (IC95 % : ", fmt_ic(x, n), ")")
+txt_or <- function(or, lo, hi) paste0(fmt_num(or, 2), " ; IC95 % : ", fmt_num(lo, 2), "–", fmt_num(hi, 2))
+minus1 <- function(s) sub("^(.)", "\\L\\1", s, perl = TRUE)
+liste_fr <- function(x) if(length(x) == 0) "" else if(length(x) == 1) x else
+  paste0(paste(x[-length(x)], collapse = ", "), " et ", x[length(x)])
+
+# --- Tableaux : création (stockage) puis affichage ----------------------------
+# Colonnes « Groupe|Sous-titre » -> en-tête sur deux lignes.
+# Colonne « titre » (TRUE/FALSE) : lignes de variable en gras, modalités en retrait.
+TAB <- list()
+# paysage = TRUE : tableau large, isolé sur une page en orientation paysage (largeur 9 pouces)
+tableau <- function(id, df, titre, notes = NULL, paysage = FALSE) {
+  gras <- if("titre" %in% names(df)) df$titre else NULL
+  df$titre <- NULL; rownames(df) <- NULL
+  ft <- flextable(df)
+  if(any(grepl("|", names(df), fixed = TRUE))) ft <- separate_header(ft, split = "[|]")
+  ft <- ft %>% theme_booktabs() %>%
+    align(align = "center", part = "all") %>% align(j = 1, align = "left", part = "all") %>%
+    bold(part = "header") %>% fontsize(size = 8, part = "all") %>%
+    padding(padding.top = 1, padding.bottom = 1, part = "body")
+  if(!is.null(gras)) {
+    if(any(gras))  ft <- bold(ft, i = which(gras), j = 1, part = "body")
+    if(any(!gras)) ft <- padding(ft, i = which(!gras), j = 1, padding.left = 12, part = "body")
+  }
+  if(!is.null(notes)) ft <- ft %>% add_footer_lines(values = notes) %>%
+    fontsize(size = 7, part = "footer") %>% align(align = "left", part = "footer")
+  # Largeur : police conservée (8 pt) ; si le tableau déborde, la colonne des libellés
+  # se resserre d'abord (retour à la ligne), puis toutes les colonnes proportionnellement.
+  ft <- autofit(ft); lim <- if(paysage) 9 else 6.5; w <- dim(ft)$widths
+  if(sum(w) > lim) {
+    w[1] <- max(min(w[1], 1.8), w[1] - (sum(w) - lim))
+    if(sum(w) > lim) w[-1] <- w[-1] * (lim - w[1]) / sum(w[-1])
+    ft <- width(ft, width = w)
+  }
+  ft <- set_table_properties(ft, layout = "fixed")
+  exp_df <- df; names(exp_df) <- sub("|", " : ", names(exp_df), fixed = TRUE)
+  TAB[[id]] <<- list(ft = ft, titre = titre, df = exp_df, paysage = paysage)
+  invisible(NULL)
+}
+montrer <- function(...) for(id in c(...)) {
+  if(TAB[[id]]$paysage) cat("\n\n::: {.landscape}\n")
+  cat("\n\n**", TAB[[id]]$titre, "**\n\n", sep = ""); cat(flextable_to_rmd(TAB[[id]]$ft)); cat("\n\n")
+  if(TAB[[id]]$paysage) cat(":::\n\n")
+}
+```
+
+```{r base-source}
+#| include: false
+
+# --- 1. Base source : fusion des sections et libellés ------------------------
+env_src <- new.env()
+load(FICHIER_SOURCE, envir = env_src)
+cles <- c("OPERATOR_ID", "CODE", "NUM_QUESTIONNAIRE", "DATE_ID", "HEURE_ID")
+sections <- mget(paste0("SECTION", 0:4), envir = env_src)
+for(s in names(sections)) if(anyDuplicated(sections[[s]][, cles]) > 0) stop("Clés dupliquées dans ", s)
+brut <- Reduce(function(a, b) left_join(a, b, by = cles), sections)
+stopifnot(nrow(brut) == nrow(sections$SECTION0))
+N_BRUT <- nrow(brut)
+
+lire_dictionnaire <- function(fichier) {
+  dico <- jsonlite::fromJSON(fichier, simplifyVector = FALSE); out <- list()
+  parcourir <- function(x) {
+    if(!is.list(x)) return(invisible())
+    if(!is.null(x$name) && !is.null(x$valueSets)) {
+      codes <- c(); libs <- c()
+      for(vs in x$valueSets) for(v in vs$values) {
+        codes <- c(codes, as.character(v$pairs[[1]]$value)); libs <- c(libs, trimws(v$labels[[1]]$text))
+      }
+      out[[x$name]] <<- setNames(libs, codes)
+    }
+    for(e in x) parcourir(e)
+  }
+  parcourir(dico); out
+}
+dico <- lire_dictionnaire(FICHIER_DICO)
+
+# Région militaire déduite du code du site
+sites_region <- list(
+  "1re Région" = c(1:6, 15:21),               # Abidjan et Sud-Est
+  "2e Région"  = c(13, 14, 32:34, 36, 37),    # San-Pédro, Soubré, Man, Guiglo, Daloa
+  "3e Région"  = c(7:9, 22:29),               # Dimbokro, Daoukro, Bondoukou, Yamoussoukro, Bouaké
+  "4e Région"  = c(10:12, 30, 31, 35)         # Korhogo, Odienné, Séguéla
+)
+region_code <- rep(NA_character_, N_BRUT)
+for(r in names(sites_region)) region_code[brut$SITE %in% sites_region[[r]]] <- r
+brut$REGION <- factor(region_code, levels = names(sites_region))
+brut$SITE_LIB <- unname(dico$SITE[as.character(brut$SITE)])
+
+# Durée sous ARV : date de début saisie en texte libre -> mois à la date d'enquête
+lire_date_debut <- function(s) {
+  s <- gsub("[_.\\-]", "/", trimws(as.character(s)))
+  out <- rep(NA_character_, length(s))
+  m <- grepl("^\\d{1,2}/\\d{1,2}/\\d{4}$", s); out[m] <- s[m]
+  m <- grepl("^\\d{1,2}/\\d{1,2}/\\d{2}$", s)
+  if(any(m)) out[m] <- vapply(strsplit(s[m], "/"), function(z) {
+    a <- as.integer(z[3]); paste(z[1], z[2], ifelse(a <= 30, 2000 + a, 1900 + a), sep = "/")
+  }, character(1))
+  m <- grepl("^\\d{1,2}/\\d{6}$", s); out[m] <- sub("^(\\d{1,2})/(\\d{2})(\\d{4})$", "\\1/\\2/\\3", s[m])
+  m <- grepl("^\\d{8}$", s);          out[m] <- sub("^(\\d{2})(\\d{2})(\\d{4})$", "\\1/\\2/\\3", s[m])
+  m <- grepl("^\\d{4}$", s);          out[m] <- paste0(JOUR_MOIS_ANNEE_SEULE, "/", s[m])
+  as.Date(out, format = "%d/%m/%Y")
+}
+brut$DATE_DEBUT_ARV <- lire_date_debut(brut$DEBUT_TTT)
+brut$DATE_ENQ <- as.Date(gsub("/", "-", trimws(brut$DATE_ENQUETE)), format = "%d-%m-%Y")
+brut$DUREE_ARV_MOIS <- as.numeric(brut$DATE_ENQ - brut$DATE_DEBUT_ARV) / 30.4375
+brut$DUREE_ARV_MOIS[!is.na(brut$DUREE_ARV_MOIS) & brut$DUREE_ARV_MOIS < 0] <- NA
+
+# --- 2. Population d'étude ---------------------------------------------------
+vars_contenu <- setdiff(unique(unlist(lapply(sections, names))), c(cles, "DATE_ENQUETE", "HEURE_ENQUETE"))
+nb_renseignes <- rowSums(!is.na(brut[, vars_contenu]) & as.matrix(brut[, vars_contenu]) != "")
+excl <- data.frame(
+  vide  = nb_renseignes <= NB_MIN_RENSEIGNES,
+  age   = !is.na(brut$AGE) & brut$AGE < AGE_MIN,
+  date  = is.na(brut$DATE_DEBUT_ARV),
+  duree = !is.na(brut$DATE_DEBUT_ARV) & (is.na(brut$DUREE_ARV_MOIS) | brut$DUREE_ARV_MOIS < DUREE_ARV_MIN)
+)
+eligible_recalc <- !apply(excl, 1, any)
+
+env_liste <- new.env(); load(FICHIER_LISTE, envir = env_liste)
+codes_etude <- as.character(env_liste$data$CODE); rm(env_liste)
+stopifnot(all(codes_etude %in% brut$CODE))
+
+inclus <- if(POPULATION == "liste_validee") brut$CODE %in% codes_etude else eligible_recalc
+d <- brut[inclus, ]
+N <- nrow(d)
+
+ecarts <- brut[xor(brut$CODE %in% codes_etude, eligible_recalc), c("CODE", "DEBUT_TTT", "DATE_ENQUETE", "DUREE_ARV_MOIS")]
+ecarts$Situation <- ifelse(ecarts$CODE %in% codes_etude,
+                           "Incluse ; non éligible selon les critères recalculés",
+                           "Non incluse ; éligible selon les critères recalculés")
+```
+
+```{r codage}
+#| include: false
+
+# --- 3. Codage des items -----------------------------------------------------
+# Chaque item reçoit un statut : Oui | Non | Non applicable | Manquant.
+# « Non applicable » n'est jamais recodé en « Non » et sort du dénominateur.
+# « Pas de réponse » = manquant.
+regles_type <- list(
+  oui_non   = list(oui = 1,      non = 0,      na = integer(0)),  # 2 = pas de réponse
+  choix     = list(oui = 1,      non = 0,      na = 2),           # 2 = non applicable
+  ext_vie   = list(oui = c(3,4), non = 1,      na = 2),           # vie entière
+  ext_12m   = list(oui = 3,      non = c(1,4), na = 2),           # 12 mois : « Oui > 12 mois » = Non
+  non_revel = list(oui = 0,      non = 1,      na = integer(0))   # ne révèle pas son statut
+)
+statut_item <- function(x, type) {
+  r <- regles_type[[type]]; out <- rep("Manquant", length(x))
+  out[x %in% r$oui] <- "Oui"; out[x %in% r$non] <- "Non"; out[x %in% r$na] <- "Non applicable"
+  factor(out, levels = c("Oui", "Non", "Non applicable", "Manquant"))
+}
+bin01 <- function(s) ifelse(s == "Oui", 1L, ifelse(s == "Non", 0L, NA_integer_))
+
+it <- function(dim, var, tab, lib, type, suffixe = "")
+  data.frame(id = paste0(var, suffixe), dim = dim, var = var, tab = tab, libelle = lib, type = type, stringsAsFactors = FALSE)
+ext <- rbind(
+  c("EXCL_ACT_SOCIAL",       "3.1",  "Exclusion d'activités sociales"),
+  c("EXCL_ACT_RELIG",        "3.2",  "Exclusion religieuse"),
+  c("EXCL_ACT_FAML",         "3.3",  "Exclusion familiale"),
+  c("EXCL_CRIT_FAM",         "3.4",  "Remarques/commérages familiaux"),
+  c("EXCL_CRIT_AUTRES",      "3.5",  "Remarques/commérages hors famille"),
+  c("EXCL_HARCEL_VERB",      "3.6",  "Harcèlement verbal"),
+  c("EXCL_CHANTAGE",         "3.7",  "Chantage"),
+  c("EXCL_HARC_PHYS",        "3.8",  "Violence physique"),
+  c("EXCL_REFUS_EMPLOI",     "3.9",  "Refus/perte d'emploi ou de revenus"),
+  c("EXCL_TRAVAIL_POSTE",    "3.10", "Changement de poste/refus de promotion"),
+  c("EXCL_DISCR_CONJ_ENFTS", "3.11", "Discrimination envers conjoint/partenaire/enfants"))
+items <- rbind(
+  it("int", "OPIN_ETRE_SALE", "3.44", "Impression d'être « sale » du fait du VIH", "oui_non"),
+  it("int", "OPIN_COUPABLE",  "3.45", "Sentiment de culpabilité",                  "oui_non"),
+  it("int", "OPIN_HONTE",     "3.46", "Sentiment de honte",                        "oui_non"),
+  it("int", "OPIN_INUTILE",   "3.47", "Sentiment d'inutilité",                     "oui_non"),
+  it("nondiv", "OPIN_DIF_PARLER_SEROP", "3.43", "Difficulté à parler de sa séropositivité", "oui_non"),
+  it("nondiv", "OPIN_CACHE_SEROP",      "3.48", "Dissimulation de la séropositivité",       "oui_non"),
+  it("nondiv", "REVEL_STATUT",          "3.19", "Ne révèle habituellement pas son statut (hors centre de PEC)", "non_revel"),
+  do.call(rbind, lapply(seq_len(nrow(ext)), function(i) it("ext_12m", ext[i, 1], ext[i, 2], ext[i, 3], "ext_12m", "_12M"))),
+  do.call(rbind, lapply(seq_len(nrow(ext)), function(i) it("ext_vie", ext[i, 1], ext[i, 2], ext[i, 3], "ext_vie", "_VIE"))),
+  it("soins_12m", "SANTE_REFUS_SERV",     "3.20", "Refus de services de santé",                     "oui_non"),
+  it("soins_12m", "SANTE_REFUS_DENT",     "3.21", "Refus de soins dentaires",                       "oui_non"),
+  it("soins_12m", "SANTE_EVITER_RAPPORT", "3.22", "Conseil de ne pas avoir de relations sexuelles", "oui_non"),
+  it("soins_12m", "SANTE_COMMEN_NEG",     "3.23", "Commentaires négatifs/commérages",               "oui_non"),
+  it("soins_12m", "SANTE_VIOLEN_VERB",    "3.24", "Violence verbale",                               "oui_non"),
+  it("soins_12m", "SANTE_VIOLEN_PHYS",    "3.25", "Violence physique",                              "oui_non"),
+  it("soins_12m", "SANTE_ABS_CONTACT",    "3.26", "Refus de contact/précautions supplémentaires",   "oui_non"),
+  it("soins_12m", "SANTE_DIVUL_STATUT",   "3.27", "Divulgation du statut sans consentement",        "oui_non"),
+  it("soins_vie", "STIG_SERV_SAN_REFUS",  "3.12", "Refus de services de santé",                     "oui_non"),
+  it("soins_vie", "STIG_PAS_RAPPORT",     "3.13", "Conseil de ne pas avoir de relations sexuelles", "oui_non"),
+  it("soins_vie", "STIG_CRIT",            "3.14", "Commentaires négatifs/commérages",               "oui_non"),
+  it("soins_vie", "STIG_VIOLEN_VERB",     "3.15", "Violence verbale",                               "oui_non"),
+  it("soins_vie", "STIG_VIOLEN_PHYS",     "3.16", "Violence physique",                              "oui_non"),
+  it("soins_vie", "STIG_CONTACT_PHYS",    "3.17", "Refus de contact/précautions supplémentaires",   "oui_non"),
+  it("soins_vie", "STIG_INFO_SANS_CONS",  "3.18", "Divulgation du statut sans consentement",        "oui_non"),
+  it("evit", "CHOIX_PAS_RENC",           "3.37", "Renoncement aux rencontres sociales",      "choix"),
+  it("evit", "CHOIX_EVITER_HOPI",        "3.38", "Évitement d'un centre de santé/hôpital",    "choix"),
+  it("evit", "CHOIX_PAS_POSTU_EMPL",     "3.39", "Renoncement à postuler à un emploi",       "choix"),
+  it("evit", "CHOIX_PAS_SOUTIEN_SOCIAL", "3.40", "Non-recours au soutien social",            "choix"),
+  it("evit", "CHOIX_EVITER_FAM_AMIS",    "3.41", "Isolement de la famille/des amis",         "choix"),
+  it("evit", "CHOIX_PAS_SEXE",           "3.42", "Renoncement aux relations sexuelles",      "choix"),
+  it("q328", "VECU_STIGMA", "3.28", "Expérience de stigmatisation/discrimination (question générale)", "oui_non")
+)
+stopifnot(!anyDuplicated(items$id), all(items$var %in% names(d)))
+ST <- as.data.frame(setNames(lapply(seq_len(nrow(items)), function(i)
+  statut_item(d[[items$var[i]]], items$type[i])), items$id))
+ids_dim <- function(dm) items$id[items$dim %in% dm]
+libelle <- function(id) items$libelle[match(id, items$id)]
+
+# --- 4. Indicateurs ----------------------------------------------------------
+# Composite : 1 si au moins un item positif ; 0 si aucun positif et au moins un « Non » valide ;
+# NA si toutes les composantes sont manquantes ou non applicables.
+composite <- function(ids) {
+  m <- as.matrix(sapply(ST[, ids, drop = FALSE], as.character))
+  oui <- rowSums(m == "Oui") > 0; non <- rowSums(m == "Non") > 0
+  tout_na <- rowSums(m == "Non applicable") == ncol(m)
+  statut <- ifelse(oui, "Positif", ifelse(non, "Négatif", ifelse(tout_na, "Non applicable (toutes composantes)", "Manquant")))
+  list(val = ifelse(oui, 1L, ifelse(non, 0L, NA_integer_)),
+       statut = factor(statut, levels = c("Positif", "Négatif", "Non applicable (toutes composantes)", "Manquant")))
+}
+dims_comp <- c(STIG_EXT_12M = "ext_12m", STIG_EXT_LIFETIME = "ext_vie", STIG_SOINS_12M = "soins_12m", STIG_SOINS_LIFETIME = "soins_vie")
+for(k in names(dims_comp)) {
+  cp <- composite(ids_dim(dims_comp[[k]])); d[[k]] <- cp$val; d[[paste0(k, "_STATUT")]] <- cp$statut
+}
+
+# Outcome principal : score 0–4 et binaire (score ≥ 1)
+B_INT <- sapply(ST[, ids_dim("int")], bin01)
+d$STIG_INT_SCORE <- ifelse(rowSums(is.na(B_INT)) > 0, NA_integer_, rowSums(B_INT))
+d$STIG_INT_BIN   <- ifelse(rowSums(B_INT == 1, na.rm = TRUE) > 0, 1L,
+                           ifelse(rowSums(B_INT == 0, na.rm = TRUE) == 4, 0L, NA_integer_))
+d$STIG_INT_BIN_STATUT <- composite(ids_dim("int"))$statut
+
+# Non-divulgation (hors score) et score élargi 0–6 (sensibilité A)
+d$DIFFICULTE_DIVULGATION <- bin01(ST$OPIN_DIF_PARLER_SEROP)
+d$CACHE_STATUT           <- bin01(ST$OPIN_CACHE_SEROP)
+d$STIG_INT_SCORE6 <- d$STIG_INT_SCORE + d$DIFFICULTE_DIVULGATION + d$CACHE_STATUT
+```
+
+```{r variables}
+#| include: false
+
+# --- 5. Variables explicatives -----------------------------------------------
+f <- function(x, map) factor(unname(map[as.character(x)]), levels = unique(unname(map)))
+SUP <- "Secondaire, supérieur ou formation professionnelle"
+
+d$SEXE_R    <- f(d$SEXE, c("1" = "Homme", "2" = "Femme"))
+d$AGE10     <- d$AGE / 10
+d$AGE_CAT3  <- cut(d$AGE, c(-Inf, 24, 59, Inf), labels = c("18–24 ans", "25–59 ans", "≥ 60 ans"))
+d$EDUC5     <- f(d$NIV_EDUC, c("1" = "Aucune éducation formelle", "2" = "Primaire", "3" = "Secondaire",
+                               "4" = "Formation professionnelle", "5" = "Supérieur"))
+d$EDUC3     <- f(d$NIV_EDUC, c("3" = SUP, "4" = SUP, "5" = SUP, "2" = "Primaire", "1" = "Aucune éducation formelle"))
+d$CATEG3    <- f(d$CATEGORIE, c("1" = "Personnel de défense", "2" = "Paramilitaire", "3" = "Civil"))
+d$UNIFORME  <- f(d$CATEGORIE, c("3" = "Civil", "1" = "Personnel en uniforme", "2" = "Personnel en uniforme"))
+d$SITPROF4  <- f(d$SITUATION_PROF, c("1" = "Employé", "2" = "Indépendant/entrepreneur", "3" = "Retraité", "4" = "Sans emploi"))
+d$BESOINS3  <- f(d$BESOINS_FOND, c("1" = "Jamais", "2" = "Une partie du temps", "3" = "La plupart du temps"))
+d$VULN_ECO  <- f(d$BESOINS_FOND, c("1" = "Jamais", "2" = "Au moins une partie du temps", "3" = "Au moins une partie du temps"))
+d$REL_INTIME  <- f(d$REL_INTIME_ACTU, c("0" = "Non", "1" = "Oui"))
+d$PARTENAIRE  <- f(d$PARTENAIRE_PVVIH, c("2" = "Séronégatif(s)", "1" = "Séropositif(s)", "3" = "Statut incertain"))  # 4 = sans partenaire -> NA
+d$GRP_SOUTIEN <- f(d$GRP_SOUTIEN_VIH, c("0" = "Non", "1" = "Oui"))
+d$HESITATION  <- f(d$HESITATION_DEPIST, c("0" = "Non", "1" = "Oui"))
+d$DEPIST5     <- f(d$DECISION_DEPIST, c("4" = "Oui, c'était mon choix", "5" = "Oui, sous la pression d'autres personnes",
+                                        "1" = "Non, dépisté(e) à mon insu", "2" = "Non, forcé(e) sans consentement",
+                                        "3" = "Infection à la naissance/petite enfance"))
+d$DEPIST_VOL  <- f(d$DECISION_DEPIST, c("4" = "Volontaire", "1" = "Non pleinement volontaire",
+                                        "2" = "Non pleinement volontaire", "5" = "Non pleinement volontaire"))  # congénital -> NA
+d$DELAI5      <- f(d$DELAI_DEBUT_TTT, c("4" = "Immédiat", "1" = "> 1 jour", "2" = "> 1 mois", "3" = "> 6 mois",
+                                        "5" = "Ne se souvient pas"))
+d$DELAI_ARV   <- f(d$DELAI_DEBUT_TTT, c("4" = "Immédiat", "1" = "> 1 jour à 1 mois", "2" = "> 1 mois",
+                                        "3" = "> 1 mois", "5" = "Ne se souvient pas"))
+d$ETAT3       <- f(d$IMPR_ETAT_SANTE, c("1" = "Bonne", "2" = "Correcte", "3" = "Mauvaise"))
+d$ETAT_SANTE  <- f(d$IMPR_ETAT_SANTE, c("1" = "Bonne", "2" = "Correcte ou mauvaise", "3" = "Correcte ou mauvaise"))
+d$DUREE_ARV_ANS <- d$DUREE_ARV_MOIS / 12
+
+# Situation professionnelle : 4 catégories sauf si une cellule (cas ou non-cas) < MIN_CELLULE
+SITPROF_REGROUPE <- any(table(d$SITPROF4, d$STIG_INT_BIN) < MIN_CELLULE)
+d$SITPROF <- if(!SITPROF_REGROUPE) d$SITPROF4 else
+  f(d$SITUATION_PROF, c("1" = "Employé", "2" = "Indépendant/entrepreneur", "3" = "Retraité ou sans emploi", "4" = "Retraité ou sans emploi"))
+
+# Libellés des tableaux
+lab <- c(
+  SEXE_R = "Sexe", AGE = "Âge (années)", AGE10 = "Âge (par 10 ans)", AGE_CAT3 = "Classe d'âge",
+  EDUC5 = "Niveau d'éducation", EDUC3 = "Niveau d'éducation", CATEG3 = "Catégorie", UNIFORME = "Catégorie",
+  SITPROF4 = "Situation professionnelle", SITPROF = "Situation professionnelle",
+  BESOINS3 = "Besoins fondamentaux non satisfaits (12 mois)", VULN_ECO = "Besoins fondamentaux non satisfaits (12 mois)",
+  REL_INTIME = "Relation intime actuelle", PARTENAIRE = "Statut VIH du partenaire",
+  GRP_SOUTIEN = "Membre d'un groupe de soutien VIH", REGION = "Région militaire",
+  HESITATION = "Appréhension du test (peur des réactions)",
+  DEPIST5 = "Décision de dépistage", DEPIST_VOL = "Dépistage",
+  DELAI5 = "Délai de mise sous ARV", DELAI_ARV = "Délai de mise sous ARV",
+  ETAT3 = "État de santé perçu", ETAT_SANTE = "État de santé perçu", DUREE_ARV_ANS = "Durée sous ARV (par année)",
+  STIG_INT_BIN = "Stigmatisation intériorisée", STIG_INT_SCORE = "Score de stigmatisation intériorisée (0–4)",
+  STIG_EXT_12M = "Stigmatisation externe (12 mois)", STIG_EXT_LIFETIME = "Stigmatisation externe (vie entière)",
+  STIG_SOINS_12M = "Stigmatisation dans les soins (12 mois)", STIG_SOINS_LIFETIME = "Stigmatisation dans les soins (vie entière)",
+  DIFFICULTE_DIVULGATION = "Difficulté à parler de sa séropositivité", CACHE_STATUT = "Dissimulation de la séropositivité"
+)
+# Libellés courts (texte et Figure 2)
+lab_court <- c(SEXE_R = "Sexe", AGE10 = "Âge", EDUC3 = "Niveau d'éducation", UNIFORME = "Catégorie",
+               SITPROF = "Situation professionnelle", VULN_ECO = "Vulnérabilité économique",
+               REL_INTIME = "Relation intime actuelle", PARTENAIRE = "Statut VIH du partenaire",
+               GRP_SOUTIEN = "Groupe de soutien VIH", REGION = "Région militaire", HESITATION = "Appréhension du test",
+               DEPIST_VOL = "Dépistage", DELAI_ARV = "Délai de mise sous ARV", ETAT_SANTE = "État de santé perçu",
+               DUREE_ARV_ANS = "Durée sous ARV")
+unite_txt <- c(AGE10 = "par 10 ans", DUREE_ARV_ANS = "par année")
+# Avec article (phrases des résultats)
+art <- c(SEXE_R = "le sexe", AGE10 = "l'âge", EDUC3 = "le niveau d'éducation", UNIFORME = "la catégorie",
+         SITPROF = "la situation professionnelle", VULN_ECO = "la vulnérabilité économique",
+         REL_INTIME = "une relation intime actuelle", PARTENAIRE = "le statut VIH du partenaire",
+         GRP_SOUTIEN = "l'appartenance à un groupe de soutien VIH", REGION = "la région militaire",
+         HESITATION = "l'appréhension du test", DEPIST_VOL = "le caractère volontaire du dépistage",
+         DELAI_ARV = "le délai de mise sous ARV", ETAT_SANTE = "l'état de santé perçu", DUREE_ARV_ANS = "la durée sous ARV")
+# « à » + article : à l'âge, à la région, au délai
+prep_a <- function(x) ifelse(startsWith(x, "le "), sub("^le ", "au ", x), ifelse(startsWith(x, "les "), sub("^les ", "aux ", x), paste("à", x)))
+
+# Facteurs testés (l'âge en classes ne sert qu'au descriptif)
+facteurs <- c("SEXE_R", "AGE10", "EDUC3", "UNIFORME", "SITPROF", "VULN_ECO", "REL_INTIME", "PARTENAIRE",
+              "GRP_SOUTIEN", "REGION", "HESITATION", "DEPIST_VOL", "DELAI_ARV", "ETAT_SANTE", "DUREE_ARV_ANS")
+# Statut du partenaire : défini seulement en présence d'un partenaire -> bivarié uniquement
+non_candidats_modele <- c("PARTENAIRE")
+```
+
+```{r fonctions-stat}
+#| include: false
+
+# Test global : χ² si conditions remplies, sinon Fisher (2×2) ou Fisher simulé
+test_cat <- function(tab) {
+  att <- suppressWarnings(chisq.test(tab, correct = FALSE)$expected)
+  if(!any(att < 1) && mean(att < 5) <= 0.20)
+    return(list(p = chisq.test(tab, correct = FALSE)$p.value, sym = "ᵃ"))
+  if(all(dim(tab) == 2)) return(list(p = fisher.test(tab)$p.value, sym = "ᵇ"))
+  list(p = fisher.test(tab, simulate.p.value = TRUE, B = 1e5)$p.value, sym = "ᶜ")
+}
+NOTE_TESTS <- "Test global : ᵃ χ² de Pearson ; ᵇ test exact de Fisher ; ᶜ test exact de Fisher simulé (10⁵ réplications) ; variables continues : rapport de vraisemblance."
+
+# Coefficients en OR
+co_glm <- function(fit) {
+  s <- summary(fit)$coefficients
+  ci <- tryCatch(suppressMessages(confint(fit)), error = function(e) confint.default(fit))
+  ci <- matrix(ci, ncol = 2, dimnames = list(names(coef(fit)), NULL))[rownames(s), , drop = FALSE]
+  data.frame(terme = rownames(s), or = exp(s[, 1]), lo = exp(ci[, 1]), hi = exp(ci[, 2]), p = s[, 4])
+}
+co_firth <- function(ff) data.frame(terme = names(coef(ff)), or = exp(coef(ff)),
+                                     lo = exp(ff$ci.lower), hi = exp(ff$ci.upper), p = ff$prob)
+co_wald <- function(b, se) data.frame(terme = names(b), or = exp(b), lo = exp(b - qnorm(.975) * se),
+                                      hi = exp(b + qnorm(.975) * se), p = 2 * pnorm(-abs(b / se)))
+co_robuste <- function(fit, cluster) co_wald(coef(fit), sqrt(diag(sandwich::vcovCL(fit, cluster = cluster, type = "HC0"))))
+co_polr <- function(fp) { b <- coef(fp); co_wald(b, sqrt(diag(vcov(fp)))[names(b)]) }
+
+# Analyse bivariée : une ligne par variable (gras, p global) puis une ligne par modalité
+bivarie <- function(df, y, vars, firth_toujours = FALSE, n_lab = TRUE) {
+  lignes <- list(); res <- list(); N_y <- sum(!is.na(df[[y]]))
+  for(v in vars) {
+    dd <- df[!is.na(df[[y]]) & !is.na(df[[v]]), c(y, v)]
+    fml <- reformulate(v, y)
+    titre_v <- paste0(lab[v], if(n_lab && nrow(dd) < N_y) paste0(" (N = ", nrow(dd), ")") else "")
+    if(is.numeric(dd[[v]])) {
+      if(firth_toujours) { co <- co_firth(logistf::logistf(fml, data = dd)); pg <- co$p[co$terme == v] }
+      else { fit <- glm(fml, data = dd, family = binomial); co <- co_glm(fit); pg <- anova(fit, test = "LRT")[v, "Pr(>Chi)"] }
+      b <- co[co$terme == v, ]; k <- if(v == "AGE10") 10 else 1
+      m <- tapply(dd[[v]] * k, dd[[y]], mean)
+      lignes[[v]] <- data.frame(cle = v, Caractéristique = titre_v,
+                                `Cas/N (%)` = paste0(fmt_num(m["1"]), " vs ", fmt_num(m["0"]), " ᵈ"),
+                                `ORb [IC95 %]` = fmt_or(b$or, b$lo, b$hi), p = fmt_p(pg), titre = TRUE, check.names = FALSE)
+      res[[v]] <- data.frame(var = v, p = pg)
+    } else {
+      dd[[v]] <- droplevels(dd[[v]])
+      tab <- table(dd[[v]], factor(dd[[y]], levels = 0:1))
+      if(nrow(tab) < 2) next
+      firth <- firth_toujours || any(tab == 0)
+      co <- if(firth) co_firth(logistf::logistf(fml, data = dd)) else co_glm(glm(fml, data = dd, family = binomial))
+      tc <- test_cat(tab)
+      ent <- data.frame(cle = v, Caractéristique = titre_v, `Cas/N (%)` = "", `ORb [IC95 %]` = "",
+                        p = paste0(fmt_p(tc$p), " ", tc$sym), titre = TRUE, check.names = FALSE)
+      det <- do.call(rbind, lapply(seq_len(nrow(tab)), function(i) {
+        b <- co[co$terme == paste0(v, rownames(tab)[i]), ]
+        data.frame(cle = paste0(v, "::", rownames(tab)[i]),
+                   Caractéristique = paste0(rownames(tab)[i], if(i == 1) " (réf.)" else ""),
+                   `Cas/N (%)` = paste0(tab[i, "1"], "/", sum(tab[i, ]), " (", fmt_num(100 * tab[i, "1"] / sum(tab[i, ])), ")"),
+                   `ORb [IC95 %]` = if(i == 1) "1" else paste0(fmt_or(b$or, b$lo, b$hi), if(firth && !firth_toujours) " ᶠ" else ""),
+                   p = if(i == 1) "" else fmt_p(b$p), titre = FALSE, check.names = FALSE)
+      }))
+      lignes[[v]] <- rbind(ent, det)
+      res[[v]] <- data.frame(var = v, p = tc$p)
+    }
+  }
+  out <- do.call(rbind, lignes); rownames(out) <- NULL
+  list(tableau = out, p = do.call(rbind, res))
+}
+# Fusion de plusieurs analyses bivariées côte à côte (en-têtes « outcome|colonne »)
+fusion_biv <- function(lst) {
+  base <- lst[[1]][, c("cle", "Caractéristique", "titre")]
+  for(nm in names(lst)) {
+    t <- lst[[nm]]
+    for(col in setdiff(names(t), c("cle", "Caractéristique", "titre"))) {
+      x <- t[[col]][match(base$cle, t$cle)]; x[is.na(x)] <- ""; base[[paste0(nm, "|", col)]] <- x
+    }
+  }
+  base$cle <- NULL; base
+}
+
+# Tableau de modèle(s) : une ligne par variable (p global), une ligne par modalité
+# cols = list(list(nom = "...", co = data.frame)) ; mesure = intitulé de la colonne d'OR
+tableau_modele <- function(vars, dm, cols, p_global = NULL, mesure = "aOR [IC95 %]") {
+  multi <- length(cols) > 1
+  nm_or <- function(c) if(multi) paste0(c$nom, "|", mesure) else mesure
+  nm_p  <- function(c) if(multi) paste0(c$nom, "|p") else "p"
+  cellule <- function(c, t) { r <- c$co[c$co$terme == t, ]
+    if(nrow(r) == 0) c("—", "") else c(fmt_or(r$or, r$lo, r$hi), fmt_p(r$p)) }
+  out <- do.call(rbind, lapply(vars, function(v) {
+    if(is.numeric(dm[[v]])) {
+      row <- data.frame(Caractéristique = lab[v], check.names = FALSE)
+      for(c in cols) { z <- cellule(c, v); row[[nm_or(c)]] <- z[1]
+                       row[[nm_p(c)]] <- if(!is.null(p_global)) fmt_p(p_global[v]) else z[2] }
+      row$titre <- TRUE; return(row)
+    }
+    niv <- levels(droplevels(dm[[v]]))
+    ent <- data.frame(Caractéristique = lab[v], check.names = FALSE)
+    for(c in cols) { ent[[nm_or(c)]] <- ""; ent[[nm_p(c)]] <- if(!is.null(p_global)) fmt_p(p_global[v]) else "" }
+    ent$titre <- TRUE
+    det <- do.call(rbind, lapply(seq_along(niv), function(i) {
+      row <- data.frame(Caractéristique = paste0(niv[i], if(i == 1) " (réf.)" else ""), check.names = FALSE)
+      for(c in cols) { z <- if(i == 1) c("1", "") else cellule(c, paste0(v, niv[i])); row[[nm_or(c)]] <- z[1]; row[[nm_p(c)]] <- z[2] }
+      row$titre <- FALSE; row
+    }))
+    rbind(ent, det)
+  }))
+  rownames(out) <- NULL; out
+}
+
+# Phrases de résultats : termes significatifs d'un modèle
+decrire_termes <- function(co, vars, dmod, mesure = "aOR", seuil = ALPHA) {
+  out <- character(0)
+  for(v in vars) {
+    if(is.numeric(dmod[[v]])) {
+      r <- co[co$terme == v, ]
+      if(nrow(r) == 1 && !is.na(r$p) && r$p < seuil)
+        out <- c(out, paste0(art[[v]], " (", mesure, " ", unite_txt[[v]], " = ", txt_or(r$or, r$lo, r$hi), ")"))
+    } else {
+      niv <- levels(droplevels(dmod[[v]])); oui_non <- identical(niv, c("Non", "Oui"))
+      for(l in niv[-1]) {
+        r <- co[co$terme == paste0(v, l), ]
+        if(nrow(r) == 1 && !is.na(r$p) && r$p < seuil)
+          out <- c(out, paste0(art[[v]], " (", if(!oui_non) paste0(l, " vs ", niv[1], " : "), mesure, " = ", txt_or(r$or, r$lo, r$hi), ")"))
+      }
+    }
+  }
+  out
+}
+termes_sig <- function(co) co$terme[co$terme != "(Intercept)" & !is.na(co$p) & co$p < ALPHA]
+nom_terme <- function(t, vars, dmod) vapply(t, function(tt) {
+  for(v in vars) {
+    if(tt == v) return(art[[v]])
+    if(is.factor(dmod[[v]]) && startsWith(tt, v)) { l <- substring(tt, nchar(v) + 1)
+      if(l %in% levels(dmod[[v]])) return(paste0(art[[v]], if(!identical(levels(dmod[[v]]), c("Non", "Oui"))) paste0(" (", l, ")"))) }
+  }
+  tt
+}, character(1), USE.NAMES = FALSE)
+
+# Qualité du modèle logistique
+qualite_modele <- function(fit) {
+  y <- fit$y; p <- fitted(fit); n1 <- sum(y); n0 <- sum(1 - y); n <- length(y); k <- length(coef(fit)) - 1
+  auc <- (sum(rank(p)[y == 1]) - n1 * (n1 + 1) / 2) / (n1 * n0)
+  q1 <- auc / (2 - auc); q2 <- 2 * auc^2 / (1 + auc)
+  se <- sqrt((auc * (1 - auc) + (n1 - 1) * (q1 - auc^2) + (n0 - 1) * (q2 - auc^2)) / (n1 * n0))
+  g <- cut(p, unique(quantile(p, seq(0, 1, 0.1))), include.lowest = TRUE)
+  o <- tapply(y, g, sum); e <- tapply(p, g, sum); ng <- tapply(p, g, length)
+  hl <- sum((o - e)^2 / (e * (1 - e / ng))); hl_df <- length(ng) - 2; hl_p <- pchisq(hl, hl_df, lower.tail = FALSE)
+  ll0 <- -fit$null.deviance / 2; ll1 <- as.numeric(logLik(fit))
+  r2 <- (1 - exp(2 * (ll0 - ll1) / n)) / (1 - exp(2 * ll0 / n))
+  cook <- cooks.distance(fit); rs <- rstandard(fit, type = "pearson"); h <- hatvalues(fit)
+  list(auc = auc, auc_lo = max(0, auc - 1.96 * se), auc_hi = min(1, auc + 1.96 * se), r2 = r2, hl_p = hl_p,
+       tableau = data.frame(
+         Indicateur = c("Participants / événements / non-événements", "Paramètres estimés (hors constante)",
+                        "Événements par paramètre (EPV)", "Log-vraisemblance (modèle nul → modèle)", "AIC",
+                        "R² de Nagelkerke", "Hosmer–Lemeshow (10 groupes)", "AUROC [IC95 %]",
+                        paste0("Distance de Cook > 4/n (", fmt_num(4 / n, 3), ") ; maximum"),
+                        "Résidus de Pearson standardisés |r| > 2 / > 3",
+                        paste0("Bras de levier > 2(k+1)/n (", fmt_num(2 * (k + 1) / n, 3), ")")),
+         Valeur = c(paste(n, n1, n0, sep = " / "), k, fmt_num(min(n1, n0) / k),
+                    paste0(fmt_num(ll0, 2), " → ", fmt_num(ll1, 2)), fmt_num(AIC(fit), 1), fmt_num(r2, 3),
+                    paste0("χ² = ", fmt_num(hl, 2), " ; ddl = ", hl_df, " ; p = ", fmt_p(hl_p)),
+                    paste0(fmt_num(auc, 3), " [", fmt_num(max(0, auc - 1.96 * se), 3), "–", fmt_num(min(1, auc + 1.96 * se), 3), "]"),
+                    paste0(sum(cook > 4 / n), " ; ", fmt_num(max(cook), 3)),
+                    paste0(sum(abs(rs) > 2), " / ", sum(abs(rs) > 3)), sum(h > 2 * (k + 1) / n)),
+         check.names = FALSE))
+}
+
+# Association entre covariables : |Spearman|, V de Cramér ou η
+association <- function(x, y) {
+  ok <- !is.na(x) & !is.na(y); x <- x[ok]; y <- y[ok]
+  if(is.numeric(x) && is.numeric(y)) return(abs(cor(x, y, method = "spearman")))
+  if(is.factor(x) && is.factor(y)) {
+    tb <- table(droplevels(x), droplevels(y))
+    chi <- suppressWarnings(chisq.test(tb, correct = FALSE)$statistic)
+    return(as.numeric(sqrt(chi / (sum(tb) * (min(dim(tb)) - 1)))))
+  }
+  if(is.factor(x)) { tmp <- x; x <- y; y <- tmp }
+  sqrt(summary(lm(x ~ y))$r.squared)
+}
+
+# Description d'un item ou d'un indicateur : n / N valide / % [IC95 %]
+desc_statut <- function(s, pos = c("Oui", "Positif"), neg = c("Non", "Négatif")) {
+  n <- sum(s %in% pos); Nv <- sum(s %in% c(pos, neg))
+  list(n = n, N = Nv, p = if(Nv > 0) n / Nv else NA, txt = fmt_prop_ic(n, Nv),
+       na = sum(grepl("^Non applicable", s)), manq = sum(s == "Manquant"))
+}
+prev <- function(id) desc_statut(ST[[id]])$p
+trier <- function(ids) ids[order(-vapply(ids, prev, numeric(1)))]
+```
+
+```{r tableaux-descriptifs}
+#| include: false
+
+# --- Tableau 1 : caractéristiques --------------------------------------------
+desc_cat <- function(v) {
+  tb <- table(d[[v]]); Nv <- sum(tb)
+  rbind(data.frame(Caractéristique = paste0(lab[v], if(Nv < N) paste0(" (N = ", Nv, ")") else ""),
+                   `n (%)` = "", `IC95 %` = "", titre = TRUE, check.names = FALSE),
+        data.frame(Caractéristique = names(tb), `n (%)` = fmt_npct(as.integer(tb), Nv),
+                   `IC95 %` = vapply(as.integer(tb), fmt_ic, character(1), n = Nv), titre = FALSE, check.names = FALSE))
+}
+desc_num <- function(x, libelle) {
+  x <- x[!is.na(x)]; q <- quantile(x, c(.25, .5, .75))
+  rbind(data.frame(Caractéristique = paste0(libelle, if(length(x) < N) paste0(" (N = ", length(x), ")") else ""),
+                   `n (%)` = "", `IC95 %` = "", titre = TRUE, check.names = FALSE),
+        data.frame(Caractéristique = c("Moyenne ± ET", "Médiane [Q1–Q3]", "Minimum–maximum"),
+                   `n (%)` = c(paste0(fmt_num(mean(x)), " ± ", fmt_num(sd(x))),
+                               paste0(fmt_num(q[2]), " [", fmt_num(q[1]), "–", fmt_num(q[3]), "]"),
+                               paste0(fmt_num(min(x)), "–", fmt_num(max(x)))),
+                   `IC95 %` = "", titre = FALSE, check.names = FALSE))
+}
+t1 <- rbind(desc_cat("SEXE_R"), desc_num(d$AGE, "Âge (années)"), desc_cat("AGE_CAT3"), desc_cat("EDUC5"),
+            desc_cat("CATEG3"), desc_cat("SITPROF4"), desc_cat("BESOINS3"), desc_cat("REL_INTIME"),
+            desc_cat("PARTENAIRE"), desc_cat("GRP_SOUTIEN"), desc_cat("REGION"), desc_cat("HESITATION"),
+            desc_cat("DEPIST5"), desc_cat("DELAI5"), desc_cat("ETAT3"),
+            desc_num(d$DUREE_ARV_ANS, "Durée sous ARV (années)"))
+t1$Caractéristique <- sub("Durée sous ARV \\(par année\\)", "Durée sous ARV (années)", t1$Caractéristique)
+tableau("T1", t1, paste0("Tableau 1 : Caractéristiques des participants (N = ", N, ")"),
+        notes = c("IC95 % : intervalle de confiance à 95 % (méthode de Wilson). ET : écart-type. N indiqué lorsque des données manquent.",
+                  "Statut VIH du partenaire : renseigné uniquement pour les personnes ayant un(e) partenaire."))
+
+# --- Tableau 2 : stigmatisation externe ---------------------------------------
+ligne_2p <- function(libelle, s12, svie, titre = FALSE) {
+  a <- desc_statut(s12)
+  b <- if(is.null(svie)) list(n = NA, N = NA, txt = "—") else desc_statut(svie)
+  data.frame(Caractéristique = libelle,
+             `12 derniers mois|n/N` = paste0(a$n, "/", a$N), `12 derniers mois|% [IC95 %]` = a$txt,
+             `Au cours de la vie|n/N` = if(is.na(b$N)) "—" else paste0(b$n, "/", b$N), `Au cours de la vie|% [IC95 %]` = b$txt,
+             titre = titre, check.names = FALSE)
+}
+ordre_ext <- ext[order(-vapply(ext[, 1], function(v) prev(paste0(v, "_VIE")), numeric(1))), , drop = FALSE]
+t2 <- rbind(
+  ligne_2p("Au moins une forme", d$STIG_EXT_12M_STATUT, d$STIG_EXT_LIFETIME_STATUT, TRUE),
+  do.call(rbind, lapply(seq_len(nrow(ordre_ext)), function(i)
+    ligne_2p(ordre_ext[i, 3], ST[[paste0(ordre_ext[i, 1], "_12M")]], ST[[paste0(ordre_ext[i, 1], "_VIE")]]))))
+n_na_ext <- sum(d$STIG_EXT_LIFETIME_STATUT == "Non applicable (toutes composantes)")
+tableau("T2", t2, "Tableau 2 : Stigmatisation et discrimination externes vécues",
+        notes = c("12 derniers mois : « Oui, au cours des 12 derniers mois » ; une réponse « Oui, mais pas au cours des 12 derniers mois » est comptée « Non ».",
+                  paste0("Dénominateur : réponses valides ; « Non applicable » exclu (", n_na_ext,
+                         " participants non concernés par aucun item pour « Au moins une forme »). Formes classées par fréquence au cours de la vie.")))
+
+# --- Tableau 3 : stigmatisation dans les soins --------------------------------
+paires_soins <- rbind(
+  c("Refus de services de santé",                     "SANTE_REFUS_SERV",     "STIG_SERV_SAN_REFUS"),
+  c("Refus de soins dentaires",                       "SANTE_REFUS_DENT",     NA),
+  c("Conseil de ne pas avoir de relations sexuelles", "SANTE_EVITER_RAPPORT", "STIG_PAS_RAPPORT"),
+  c("Commentaires négatifs/commérages",               "SANTE_COMMEN_NEG",     "STIG_CRIT"),
+  c("Violence verbale",                               "SANTE_VIOLEN_VERB",    "STIG_VIOLEN_VERB"),
+  c("Violence physique",                              "SANTE_VIOLEN_PHYS",    "STIG_VIOLEN_PHYS"),
+  c("Refus de contact/précautions supplémentaires",   "SANTE_ABS_CONTACT",    "STIG_CONTACT_PHYS"),
+  c("Divulgation du statut sans consentement",        "SANTE_DIVUL_STATUT",   "STIG_INFO_SANS_CONS"))
+paires_soins <- paires_soins[order(-vapply(paires_soins[, 2], prev, numeric(1))), , drop = FALSE]
+t3 <- rbind(
+  ligne_2p("Au moins une expérience", d$STIG_SOINS_12M_STATUT, d$STIG_SOINS_LIFETIME_STATUT, TRUE),
+  do.call(rbind, lapply(seq_len(nrow(paires_soins)), function(i)
+    ligne_2p(paires_soins[i, 1], ST[[paires_soins[i, 2]]], if(is.na(paires_soins[i, 3])) NULL else ST[[paires_soins[i, 3]]]))))
+tableau("T3", t3, "Tableau 3 : Stigmatisation et discrimination liées au VIH dans les services de santé",
+        notes = c("Au cours de la vie : expériences avec le personnel de santé ; le refus de soins dentaires n'est documenté que pour les 12 derniers mois.",
+                  "Dénominateur : réponses valides (« Pas de réponse » exclu). Expériences classées par fréquence sur 12 mois."))
+
+# --- Tableau 4 : intériorisée, non-divulgation, évitement ----------------------
+ligne_1p <- function(libelle, s, titre = FALSE) {
+  a <- desc_statut(s)
+  data.frame(Caractéristique = libelle, `n/N` = paste0(a$n, "/", a$N), `% [IC95 %]` = a$txt, titre = titre, check.names = FALSE)
+}
+entete <- function(x) data.frame(Caractéristique = x, `n/N` = "", `% [IC95 %]` = "", titre = TRUE, check.names = FALSE)
+sc <- d$STIG_INT_SCORE[!is.na(d$STIG_INT_SCORE)]; qs <- quantile(sc, c(.25, .5, .75))
+dist_sc <- table(factor(sc, levels = 0:4))
+n_na_evit <- vapply(ids_dim("evit"), function(id) desc_statut(ST[[id]])$na, numeric(1))
+t4 <- rbind(
+  ligne_1p("Stigmatisation intériorisée (au moins un des quatre sentiments)", d$STIG_INT_BIN_STATUT, TRUE),
+  do.call(rbind, lapply(trier(ids_dim("int")), function(id) ligne_1p(libelle(id), ST[[id]]))),
+  data.frame(Caractéristique = c("Score (0–4) : moyenne ± ET", "Score (0–4) : médiane [Q1–Q3]", paste0("Score = ", 0:4)),
+             `n/N` = c(paste0(fmt_num(mean(sc), 2), " ± ", fmt_num(sd(sc), 2)),
+                       paste0(fmt_num(qs[2], 0), " [", fmt_num(qs[1], 0), "–", fmt_num(qs[3], 0), "]"),
+                       paste0(as.integer(dist_sc), "/", length(sc))),
+             `% [IC95 %]` = c("", "", vapply(as.integer(dist_sc), fmt_prop_ic, character(1), n = length(sc))),
+             titre = FALSE, check.names = FALSE),
+  entete("Non-divulgation"),
+  ligne_1p("Difficulté à parler de sa séropositivité", ST$OPIN_DIF_PARLER_SEROP),
+  ligne_1p("Dissimulation de la séropositivité", ST$OPIN_CACHE_SEROP),
+  ligne_1p("Ne révèle habituellement pas son statut (hors centre de prise en charge)", ST$REVEL_STATUT),
+  entete("Comportements d'évitement (12 derniers mois)"),
+  do.call(rbind, lapply(trier(ids_dim("evit")), function(id) ligne_1p(libelle(id), ST[[id]])))
+)
+tableau("T4", t4, "Tableau 4 : Stigmatisation intériorisée, non-divulgation et comportements d'évitement",
+        notes = paste0("Dénominateur : réponses valides. Évitement : « Non applicable » exclu du dénominateur (", min(n_na_evit), " à ",
+                       max(n_na_evit), " réponses selon l'item) ; items présentés séparément, sans score."))
+
+# --- Analyse de cohérence des quatre items (S1, S2) ---------------------------
+X <- B_INT[complete.cases(B_INT), ]
+kr20 <- function(m) { k <- ncol(m); C <- cov(m); k / (k - 1) * (1 - sum(diag(C)) / sum(C)) }
+a_tot <- kr20(X)
+a_ic <- quantile(replicate(B_BOOT, kr20(X[sample(nrow(X), replace = TRUE), ])), c(.025, .975), na.rm = TRUE)
+tot <- rowSums(X)
+alpha_sup <- setNames(sapply(seq_len(ncol(X)), function(j) kr20(X[, -j])), colnames(X))
+tableau("S1", data.frame(
+  Item = libelle(colnames(X)), `Prévalence (%)` = fmt_num(100 * colMeans(X)),
+  `Corrélation item–reste` = fmt_num(sapply(seq_len(ncol(X)), function(j) cor(X[, j], tot - X[, j])), 2),
+  `KR-20 si item retiré` = fmt_num(alpha_sup, 2), check.names = FALSE),
+  paste0("Tableau S1 : Cohérence interne des quatre items de stigmatisation intériorisée (N = ", nrow(X), ")"),
+  notes = paste0("KR-20 global (équivalent du α de Cronbach pour des items binaires) = ", fmt_num(a_tot, 2),
+                 " [IC95 % bootstrap : ", fmt_num(a_ic[1], 2), "–", fmt_num(a_ic[2], 2), "]."))
+
+tet <- tryCatch(suppressWarnings(psych::tetrachoric(X)$rho), error = function(e) NULL)
+phi <- cor(X); mat <- if(!is.null(tet)) tet else phi
+mt <- matrix(fmt_num(mat, 2), nrow(mat)); mt[upper.tri(mt)] <- ""; diag(mt) <- "1"
+colnames(mt) <- paste0("(", seq_len(ncol(mt)), ")")
+tableau("S2", data.frame(Item = paste0("(", seq_len(ncol(mt)), ") ", libelle(colnames(X))), mt, check.names = FALSE),
+        "Tableau S2 : Corrélations entre les quatre items",
+        notes = paste0("Corrélations ", if(!is.null(tet)) "tétrachoriques." else "phi."))
+
+item_hausse <- colnames(X)[alpha_sup > a_tot]
+qual_a <- if(a_tot >= 0.80) "bonne" else if(a_tot >= 0.70) "acceptable" else if(a_tot >= 0.60) "modérée" else "faible"
+honte_seule <- sum(rowSums(X) == 1 & X[, "OPIN_HONTE"] == 1)
+```
+
+```{r tableaux-modele}
+#| include: false
+
+# --- Tableau 5 : analyse bivariée ---------------------------------------------
+biv <- bivarie(d, "STIG_INT_BIN", facteurs)
+t5 <- biv$tableau; t5$cle <- NULL
+tableau("T5", t5, "Tableau 5 : Facteurs associés à la stigmatisation intériorisée : analyse bivariée",
+        notes = c("ORb : odds ratio brut [IC95 %] (régression logistique). p sur la ligne de la variable : test global ; sur une modalité : comparaison à la référence (réf.).",
+                  NOTE_TESTS,
+                  "ᵈ Variable continue : moyenne chez les cas vs les non-cas. ᶠ Estimation de Firth (cellule nulle). N indiqué lorsque des données manquent."))
+
+# --- Modèle multivarié --------------------------------------------------------
+complementaires <- setdiff(biv$p$var[biv$p$p < SEUIL_SELECTION], c(OBLIGATOIRES, non_candidats_modele))
+vars_mod <- c(OBLIGATOIRES, complementaires)
+dm <- d[complete.cases(d[, c("STIG_INT_BIN", vars_mod)]), ]
+for(v in vars_mod) if(is.factor(dm[[v]])) dm[[v]] <- droplevels(dm[[v]])
+fml <- reformulate(vars_mod, "STIG_INT_BIN")
+fit <- glm(fml, data = dm, family = binomial)
+co_a <- co_glm(fit)
+p_glob <- { dr <- drop1(fit, test = "LRT"); setNames(dr[["Pr(>Chi)"]][-1], rownames(dr)[-1]) }
+qm <- qualite_modele(fit)
+epv <- min(sum(fit$y), sum(1 - fit$y)) / (length(coef(fit)) - 1)
+
+# Robustesse : Firth, erreurs standards robustes (site), sans observations influentes
+fit_f <- logistf::logistf(fml, data = dm); co_f <- co_firth(fit_f)
+co_r <- co_robuste(fit, dm$SITE)
+infl <- cooks.distance(fit) > 4 / nrow(dm)
+co_i <- co_glm(glm(fml, data = dm[!infl, ], family = binomial))
+
+# --- Tableau 6 : modèle final -------------------------------------------------
+t6 <- tableau_modele(vars_mod, dm, list(list(nom = "", co = co_a)), p_global = p_glob)
+tableau("T6", t6, "Tableau 6 : Facteurs associés à la stigmatisation intériorisée : régression logistique multivariée",
+        notes = c(paste0("N = ", nrow(dm), " ; événements = ", sum(fit$y), " ; AIC = ", fmt_num(AIC(fit), 1),
+                         " ; R² de Nagelkerke = ", fmt_num(qm$r2, 2), " ; AUROC = ", fmt_num(qm$auc, 2),
+                         " [IC95 % : ", fmt_num(qm$auc_lo, 2), "–", fmt_num(qm$auc_hi, 2), "]."),
+                  paste0("aOR : odds ratio ajusté [IC95 %]. p sur la ligne de la variable : rapport de vraisemblance ; sur une modalité : Wald. ",
+                         "Variables imposées : âge, sexe, catégorie, niveau d'éducation, besoins fondamentaux, groupe de soutien",
+                         if(length(complementaires) > 0) paste0(" ; ajoutées (p bivarié < ", fmt_num(SEUIL_SELECTION, 2), ") : ",
+                           paste(minus1(lab[complementaires]), collapse = ", ")) else "", "."),
+                  "Régression pénalisée de Firth et erreurs standards robustes par site : Tableau S3."))
+
+# --- Tableau S3 : robustesse --------------------------------------------------
+t_cmp <- tableau_modele(vars_mod, dm, list(
+  list(nom = "Principal", co = co_a), list(nom = "Firth", co = co_f),
+  list(nom = "ES robustes (site)", co = co_r),
+  list(nom = paste0("Sans ", sum(infl), " obs. influentes"), co = co_i)))
+tableau("S3", t_cmp, "Tableau S3 : Robustesse du modèle multivarié (aOR [IC95 %])",
+        notes = paste0("Firth : régression logistique pénalisée. ES robustes : erreurs standards tenant compte du regroupement par site (",
+                       length(unique(dm$SITE)), " sites). Sans obs. influentes : exclusion des observations de distance de Cook > 4/n."),
+        paysage = TRUE)
+
+# Comparaison des termes significatifs
+s_conv <- termes_sig(co_a); s_firth <- termes_sig(co_f); s_rob <- termes_sig(co_r); s_inf <- termes_sig(co_i)
+```
+
+```{r tableaux-sensibilite}
+#| include: false
+
+# --- S4 : analyse A, score élargi 0–6 (régression ordinale) -------------------
+s6 <- d$STIG_INT_SCORE6[!is.na(d$STIG_INT_SCORE6)]
+X6 <- cbind(B_INT, d$DIFFICULTE_DIVULGATION, d$CACHE_STATUT); X6 <- X6[complete.cases(X6), ]
+dist6 <- table(factor(s6, levels = 0:6))
+dA <- dm[!is.na(dm$STIG_INT_SCORE6), ]; dA$Y6 <- factor(dA$STIG_INT_SCORE6, ordered = TRUE)
+fit_A <- MASS::polr(reformulate(vars_mod, "Y6"), data = dA, Hess = TRUE); co_A <- co_polr(fit_A)
+tA <- tableau_modele(vars_mod, dA, list(list(nom = "Principal : au moins un sentiment (0–4)", co = co_a),
+                                        list(nom = "Score élargi 0–6 (ordinal)", co = co_A)), mesure = "OR [IC95 %]")
+tableau("S4", tA, paste0("Tableau S4 : Analyse de sensibilité A, score élargi (0–6) intégrant la difficulté à parler et la dissimulation (N = ", nrow(dA), ")"),
+        notes = c("Score élargi : régression logistique ordinale (cotes proportionnelles), IC95 % de Wald ; mêmes covariables que le modèle principal.",
+                  paste0("Distribution du score 0–6 : ", paste0(0:6, " = ", as.integer(dist6), collapse = " ; "),
+                         ". KR-20 (6 items) = ", fmt_num(kr20(X6), 2), ".")))
+
+# --- S5–S6 : analyse B, stigmatisation externe --------------------------------
+ev <- function(y) c(n = sum(d[[y]], na.rm = TRUE), N = sum(!is.na(d[[y]])))
+bB <- lapply(c(STIG_EXT_12M = "STIG_EXT_12M", STIG_EXT_LIFETIME = "STIG_EXT_LIFETIME"),
+             function(y) bivarie(d, y, facteurs, firth_toujours = TRUE, n_lab = FALSE))
+tS5 <- fusion_biv(setNames(lapply(bB, `[[`, "tableau"),
+                           c(paste0("12 derniers mois (", ev("STIG_EXT_12M")["n"], "/", ev("STIG_EXT_12M")["N"], ")"),
+                             paste0("Au cours de la vie (", ev("STIG_EXT_LIFETIME")["n"], "/", ev("STIG_EXT_LIFETIME")["N"], ")"))))
+tableau("S5", tS5, "Tableau S5 : Analyse de sensibilité B, facteurs associés à la stigmatisation externe : analyse bivariée",
+        notes = c("ORb estimés par régression de Firth (événements peu nombreux). En-têtes : cas/N analysés.", NOTE_TESTS,
+                  "ᵈ Variable continue : moyenne chez les cas vs les non-cas."), paysage = TRUE)
+mods_B <- lapply(c("STIG_EXT_12M", "STIG_EXT_LIFETIME"), function(y) {
+  dB <- d[complete.cases(d[, c(y, OBLIGATOIRES)]), ]
+  list(y = y, n = nrow(dB), ev = sum(dB[[y]]), co = co_firth(logistf::logistf(reformulate(OBLIGATOIRES, y), data = dB)))
+})
+tS6 <- tableau_modele(OBLIGATOIRES, d, lapply(mods_B, function(m)
+  list(nom = paste0(if(m$y == "STIG_EXT_12M") "12 derniers mois" else "Au cours de la vie", " (N = ", m$n, " ; ", m$ev, " év.)"), co = m$co)))
+tableau("S6", tS6, "Tableau S6 : Analyse de sensibilité B, facteurs associés à la stigmatisation externe : modèles ajustés",
+        notes = "Régression de Firth ajustée sur les six variables imposées (pas de variable ajoutée, compte tenu du faible nombre d'événements).")
+
+# --- S7–S8 : analyse C (uniforme vs civil) et région ---------------------------
+dims_princ <- c("STIG_INT_BIN", "DIFFICULTE_DIVULGATION", "CACHE_STATUT", "STIG_EXT_12M", "STIG_EXT_LIFETIME",
+                "STIG_SOINS_12M", "STIG_SOINS_LIFETIME")
+comparer_groupes <- function(g, dims) {
+  niv <- levels(droplevels(g)); p <- c()
+  tb <- do.call(rbind, lapply(dims, function(k) {
+    ok <- !is.na(d[[k]]) & !is.na(g)
+    row <- data.frame(Dimension = lab[k], check.names = FALSE)
+    for(l in niv) { x <- d[[k]][ok & g == l]; row[[paste0(l, " (N = ", sum(g == l, na.rm = TRUE), ")")]] <- fmt_npct(sum(x), length(x)) }
+    tc <- test_cat(table(droplevels(g[ok]), factor(d[[k]][ok], 0:1)))
+    p <<- c(p, setNames(tc$p, k)); row$p <- paste0(fmt_p(tc$p), " ", tc$sym); row
+  }))
+  list(tableau = tb, p = p)
+}
+gC <- comparer_groupes(d$UNIFORME, dims_princ)
+p_wilcox <- wilcox.test(STIG_INT_SCORE ~ UNIFORME, data = d, exact = FALSE)$p.value
+sc_u <- tapply(d$STIG_INT_SCORE, d$UNIFORME, function(x) paste0(fmt_num(mean(x, na.rm = TRUE), 2), " ± ", fmt_num(sd(x, na.rm = TRUE), 2)))
+tableau("S7", gC$tableau, "Tableau S7 : Analyse de sensibilité C, stigmatisation selon la catégorie de personnel, n (%)",
+        notes = c(NOTE_TESTS, paste0("Score de stigmatisation intériorisée (moyenne ± ET) : ", paste(names(sc_u), sc_u, collapse = " ; "),
+                                     " (Wilcoxon–Mann–Whitney : ", p_txt(p_wilcox), "). Comparaison descriptive : effectifs déséquilibrés.")))
+gR <- comparer_groupes(d$REGION, dims_princ)
+tableau("S8", gR$tableau, "Tableau S8 : Stigmatisation par région militaire, n (%)", notes = NOTE_TESTS)
+
+# --- S9 : par site (exploratoire) ----------------------------------------------
+n_site <- table(d$SITE_LIB); grands <- names(n_site)[n_site >= 10]
+autres <- "Autres sites (< 10 participants chacun)"
+site_grp <- factor(ifelse(d$SITE_LIB %in% grands, d$SITE_LIB, autres), levels = c(grands[order(-n_site[grands])], autres))
+tS <- do.call(rbind, lapply(levels(site_grp), function(s) {
+  x <- d$STIG_INT_BIN[site_grp == s & !is.na(d$STIG_INT_BIN)]
+  data.frame(Site = s, `n/N` = paste0(sum(x), "/", length(x)), `% [IC95 %]` = fmt_prop_ic(sum(x), length(x)), check.names = FALSE)
+}))
+pS <- test_cat(table(site_grp, factor(d$STIG_INT_BIN, 0:1)))
+tableau("S9", tS, "Tableau S9 : Stigmatisation intériorisée par site (analyse exploratoire)",
+        notes = paste0(length(unique(d$SITE_LIB)), " sites ; sites de moins de 10 participants regroupés. Test global : ",
+                       p_txt(pS$p), " ", pS$sym, ". Pas de modèle avec effet fixe site (voir erreurs standards robustes, Tableau S3)."))
+
+# --- S10 : stigmatisation dans les soins (12 mois), outcome rare ---------------
+ev_soins <- ev("STIG_SOINS_12M")
+bs <- bivarie(d, "STIG_SOINS_12M", facteurs, firth_toujours = TRUE)
+tS10 <- bs$tableau; tS10$cle <- NULL
+tableau("S10", tS10, paste0("Tableau S10 : Facteurs associés à la stigmatisation dans les soins au cours des 12 derniers mois : analyse bivariée (",
+                            ev_soins["n"], " événements / ", ev_soins["N"], ")"),
+        notes = c("Événements trop peu nombreux pour un modèle multivarié. ORb par régression de Firth.", NOTE_TESTS,
+                  "ᵈ Variable continue : moyenne chez les cas vs les non-cas."))
+```
+
+```{r tableaux-annexe}
+#| include: false
+
+# --- A1–A2 : population -------------------------------------------------------
+tableau("A1", data.frame(Étape = c("Questionnaires saisis", "Exclus (âge < 18 ans, ARV < 12 mois, date de début ARV manquante, questionnaire vide)",
+                                   "Population analysée"), n = c(N_BRUT, N_BRUT - N, N)),
+        "Tableau A1 : Population d'étude")
+if(nrow(ecarts) > 0) {
+  ecarts$`Durée ARV (mois)` <- fmt_num(ecarts$DUREE_ARV_MOIS); ecarts$DUREE_ARV_MOIS <- NULL
+  tableau("A2", ecarts, "Tableau A2 : Écarts entre la population d'étude et les critères recalculés sur la base source",
+          notes = "Écarts dus à la lecture des dates de début d'ARV saisies en texte libre. La population retenue reste celle des 213 PVVIH.")
+}
+
+# --- A3 : concordance avec le rapport descriptif --------------------------------
+pct <- function(v, codes) 100 * sum(d[[v]] %in% codes) / N
+cnt <- function(v, codes) sum(d[[v]] %in% codes)
+conc <- data.frame(rbind(
+  c("Impression d'être « sale » (3.44), %",           "14,1", fmt_num(pct("OPIN_ETRE_SALE", 1))),
+  c("Culpabilité (3.45), %",                          "22,1", fmt_num(pct("OPIN_COUPABLE", 1))),
+  c("Honte (3.46), %",                                "49,3", fmt_num(pct("OPIN_HONTE", 1))),
+  c("Inutilité (3.47), %",                            "13,6", fmt_num(pct("OPIN_INUTILE", 1))),
+  c("Difficulté à parler de sa séropositivité (3.43), %", "79,8", fmt_num(pct("OPIN_DIF_PARLER_SEROP", 1))),
+  c("Dissimulation de la séropositivité (3.48), %",   "82,6", fmt_num(pct("OPIN_CACHE_SEROP", 1))),
+  c("Question générale 3.28, n Oui",                  "8",    cnt("VECU_STIGMA", 1)),
+  c("Isolement de la famille/des amis (3.41), %",     "0,9",  fmt_num(pct("CHOIX_EVITER_FAM_AMIS", 1))),
+  c("Renoncement aux relations sexuelles (3.42), %",  "16,9", fmt_num(pct("CHOIX_PAS_SEXE", 1))),
+  c("Aucun groupe de soutien VIH (1.13), %",          "75,6", fmt_num(pct("GRP_SOUTIEN_VIH", 0))),
+  c("Besoins fondamentaux : jamais, n",               "147",  cnt("BESOINS_FOND", 1)),
+  c("Besoins fondamentaux : une partie du temps, n",  "54",   cnt("BESOINS_FOND", 2)),
+  c("Besoins fondamentaux : la plupart du temps, n",  "12",   cnt("BESOINS_FOND", 3)),
+  c("Personnel de défense, n",                        "34",   cnt("CATEGORIE", 1)),
+  c("Paramilitaires, n",                              "2",    cnt("CATEGORIE", 2)),
+  c("Civils, n",                                      "177",  cnt("CATEGORIE", 3)),
+  c("Participants de l'HMA, n",                       "81",   cnt("SITE", 15))
+), stringsAsFactors = FALSE)
+names(conc) <- c("Indicateur", "Rapport", "Recalculé")
+conc$Concordance <- ifelse(conc$Rapport == conc$Recalculé, "Oui", "NON")
+n_disc <- sum(conc$Concordance != "Oui")
+tableau("A3", conc, "Tableau A3 : Concordance avec le rapport d'analyse descriptive",
+        notes = paste0("Pourcentages calculés comme dans le rapport, sur N = ", N, "."))
+
+# --- A4–A5 : données manquantes et non applicables ------------------------------
+na_app <- list(PARTENAIRE = d$PARTENAIRE_PVVIH %in% 4, DEPIST_VOL = d$DECISION_DEPIST %in% 3)
+vars_manq <- c("STIG_INT_BIN", "STIG_EXT_12M", "STIG_EXT_LIFETIME", "STIG_SOINS_12M", "STIG_SOINS_LIFETIME",
+               "DIFFICULTE_DIVULGATION", "CACHE_STATUT", "AGE", setdiff(facteurs, "AGE10"))
+t_manq <- do.call(rbind, lapply(vars_manq, function(v) {
+  nap <- if(v %in% names(na_app)) sum(na_app[[v]]) else if(paste0(v, "_STATUT") %in% names(d))
+    sum(d[[paste0(v, "_STATUT")]] == "Non applicable (toutes composantes)") else 0
+  nm <- sum(is.na(d[[v]])) - nap
+  data.frame(Variable = lab[v], Manquant = nm, `% manquant` = fmt_num(100 * nm / N),
+             `Non applicable` = nap, Analysable = sum(!is.na(d[[v]])), check.names = FALSE)
+}))
+max_manq <- max(t_manq$Manquant / N)
+tableau("A4", t_manq, paste0("Tableau A4 : Données manquantes et non applicables par variable (N = ", N, ")"),
+        notes = "Non applicable : sans partenaire (statut du partenaire) ; infection à la naissance (dépistage) ; toutes les composantes non applicables (indicateurs composites).")
+t_items <- do.call(rbind, lapply(seq_len(nrow(items)), function(i) {
+  s <- table(ST[[items$id[i]]])
+  data.frame(Item = paste0(items$libelle[i], if(items$dim[i] %in% c("ext_12m", "ext_vie")) paste0(" [", sub("ext_", "", items$dim[i]), "]") else ""),
+             Tableau = items$tab[i], Oui = s[["Oui"]], Non = s[["Non"]], `Non applicable` = s[["Non applicable"]],
+             Manquant = s[["Manquant"]], check.names = FALSE)
+}))
+tableau("A5", t_items, "Tableau A5 : Réponses par item (Oui / Non / Non applicable / Manquant)",
+        notes = "Numéro du tableau du rapport descriptif. [12m] : codage 12 derniers mois ; [vie] : codage vie entière.")
+
+# --- A6 : catégories originales (aide aux regroupements) ------------------------
+croise <- function(v) {
+  tb <- table(d[[v]], factor(d$STIG_INT_BIN, 0:1))
+  rbind(data.frame(Caractéristique = lab[v], N = "", `Cas, n (%)` = "", `Non-cas, n` = "", titre = TRUE, check.names = FALSE),
+        data.frame(Caractéristique = rownames(tb), N = as.character(rowSums(tb)), `Cas, n (%)` = fmt_npct(tb[, "1"], rowSums(tb)),
+                   `Non-cas, n` = as.character(tb[, "0"]), titre = FALSE, check.names = FALSE))
+}
+tableau("A6", rbind(croise("EDUC5"), croise("SITPROF4"), croise("CATEG3"), croise("DEPIST5"), croise("DELAI5")),
+        "Tableau A6 : Stigmatisation intériorisée dans les catégories originales (justification des regroupements)",
+        notes = c(paste0("Éducation : 3 catégories retenues (aucune / primaire / secondaire ou plus). Situation professionnelle : ",
+                         if(SITPROF_REGROUPE) "retraité et sans emploi regroupés." else "4 catégories conservées (toutes les cellules ≥ 5)."),
+                  "Catégorie : défense + paramilitaires = personnel en uniforme. Dépistage : infection à la naissance exclue du caractère volontaire. Délai : > 1 mois et > 6 mois regroupés."))
+
+# --- A7–A9 : diagnostics du modèle ------------------------------------------------
+am <- outer(vars_mod, vars_mod, Vectorize(function(a, b) if(a == b) 1 else association(dm[[a]], dm[[b]])))
+amt <- matrix(fmt_num(am, 2), nrow(am)); amt[upper.tri(amt)] <- ""; diag(amt) <- "1"
+colnames(amt) <- paste0("(", seq_along(vars_mod), ")")
+tableau("A7", data.frame(Variable = paste0("(", seq_along(vars_mod), ") ", lab_court[vars_mod]), amt, check.names = FALSE),
+        "Tableau A7 : Associations entre les covariables du modèle",
+        notes = "|ρ de Spearman| (continue–continue), V de Cramér (catégorielle–catégorielle), η (continue–catégorielle).")
+vf <- car::vif(fit)
+if(is.null(dim(vf))) vf <- cbind(GVIF = vf, Df = 1, `GVIF^(1/(2*Df))` = sqrt(vf))
+vif_eq <- vf[, 3]^2
+tableau("A8", data.frame(Variable = lab_court[rownames(vf)], GVIF = fmt_num(vf[, 1], 2), ddl = vf[, 2],
+                         `VIF équivalent` = fmt_num(vif_eq, 2), check.names = FALSE),
+        "Tableau A8 : Facteurs d'inflation de la variance",
+        notes = paste0("VIF équivalent = GVIF^(1/ddl). Seuil d'alerte : ", VIF_SEUIL, "."))
+tableau("A9", qm$tableau, "Tableau A9 : Qualité du modèle principal")
+paires_fortes <- which(am > 0.5 & lower.tri(am), arr.ind = TRUE)
+```
+
+```{r figures}
+#| include: false
+
+encre <- "#1F3A5F"
+theme_fig <- theme_minimal(base_size = 9) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(),
+        panel.grid.major.x = element_line(colour = "grey88", linewidth = 0.3),
+        strip.text = element_text(face = "bold", hjust = 0), axis.title.y = element_blank())
+sauver_figure <- function(g, nom, w, h) {
+  ggsave(file.path(DIR_SORTIES, paste0(nom, ".png")), g, width = w, height = h, dpi = 300, bg = "white")
+  ggsave(file.path(DIR_SORTIES, paste0(nom, ".tiff")), g, width = w, height = h, dpi = 300, bg = "white",
+         device = ragg::agg_tiff, compression = "lzw")
+  try(ggsave(file.path(DIR_SORTIES, paste0(nom, ".pdf")), g, width = w, height = h, device = cairo_pdf), silent = TRUE)
+}
+
+# Figure 1 : prévalences [IC95 %] par dimension
+fig1_ligne <- function(dimension, libelle, s) {
+  a <- desc_statut(s); ic <- ic_wilson(a$n, a$N)
+  data.frame(Dimension = dimension, Manifestation = libelle, n = a$n, N = a$N,
+             Prevalence = 100 * a$n / a$N, IC95_bas = 100 * ic[1], IC95_haut = 100 * ic[2])
+}
+fig1 <- rbind(
+  fig1_ligne("Externe/sociale", "Au moins une forme, 12 derniers mois", d$STIG_EXT_12M_STATUT),
+  fig1_ligne("Externe/sociale", "Au moins une forme, vie entière", d$STIG_EXT_LIFETIME_STATUT),
+  fig1_ligne("Soins", "Au moins une expérience, 12 derniers mois", d$STIG_SOINS_12M_STATUT),
+  fig1_ligne("Soins", "Au moins une expérience, vie entière", d$STIG_SOINS_LIFETIME_STATUT),
+  fig1_ligne("Intériorisée", "Au moins un des quatre sentiments", d$STIG_INT_BIN_STATUT),
+  do.call(rbind, lapply(trier(ids_dim("int")), function(id) fig1_ligne("Intériorisée", libelle(id), ST[[id]]))),
+  fig1_ligne("Non-divulgation/évitement", "Dissimulation de la séropositivité", ST$OPIN_CACHE_SEROP),
+  fig1_ligne("Non-divulgation/évitement", "Difficulté à parler de sa séropositivité", ST$OPIN_DIF_PARLER_SEROP),
+  do.call(rbind, lapply(trier(ids_dim("evit")), function(id) fig1_ligne("Non-divulgation/évitement", libelle(id), ST[[id]])))
+)
+fig1$Dimension <- factor(fig1$Dimension, levels = c("Externe/sociale", "Soins", "Intériorisée", "Non-divulgation/évitement"))
+fig1$Manifestation <- factor(fig1$Manifestation, levels = rev(unique(fig1$Manifestation)))
+write.csv2(fig1, file.path(DIR_SORTIES, "figure1_prevalences.csv"), row.names = FALSE)
+
+g1 <- ggplot(fig1, aes(x = Prevalence, y = Manifestation)) +
+  geom_errorbarh(aes(xmin = IC95_bas, xmax = IC95_haut), height = 0, colour = encre, linewidth = 0.5) +
+  geom_point(colour = encre, size = 2) +
+  geom_text(aes(x = IC95_haut, label = paste0(virg(sprintf("%.1f", Prevalence)), " %")), hjust = -0.2, size = 2.6, colour = "grey20") +
+  facet_grid(Dimension ~ ., scales = "free_y", space = "free_y") +
+  scale_x_continuous(limits = c(0, 105), breaks = seq(0, 100, 20), labels = function(x) paste0(x, " %"),
+                     expand = expansion(mult = c(0, 0.02))) +
+  labs(x = "Prévalence [IC95 %]") +
+  theme_fig + theme(strip.text.y = element_text(angle = 0, face = "bold", hjust = 0))
+sauver_figure(g1, "figure1_prevalences", 8, 6)
+
+# Figure 2 : forest plot des aOR
+fig2 <- do.call(rbind, lapply(vars_mod, function(v) {
+  if(is.numeric(dm[[v]])) { r <- co_a[co_a$terme == v, ]
+    return(data.frame(Libelle = paste0(lab_court[[v]], " (", unite_txt[[v]], ")"), aOR = r$or, IC95_bas = r$lo, IC95_haut = r$hi, p = r$p)) }
+  niv <- levels(dm[[v]])
+  do.call(rbind, lapply(niv[-1], function(l) { r <- co_a[co_a$terme == paste0(v, l), ]
+    data.frame(Libelle = paste0(lab_court[[v]], " : ", sub(SUP, "secondaire ou plus", l), " vs ", sub(SUP, "secondaire ou plus", niv[1])),
+               aOR = r$or, IC95_bas = r$lo, IC95_haut = r$hi, p = r$p) }))
+}))
+fig2$Libelle <- factor(fig2$Libelle, levels = rev(fig2$Libelle))
+fig2$Significatif <- fig2$p < ALPHA
+write.csv2(fig2, file.path(DIR_SORTIES, "figure2_forest_plot.csv"), row.names = FALSE)
+
+g2 <- ggplot(fig2, aes(x = aOR, y = Libelle)) +
+  geom_vline(xintercept = 1, colour = "grey50", linewidth = 0.4, linetype = "dashed") +
+  geom_errorbarh(aes(xmin = IC95_bas, xmax = IC95_haut), height = 0, colour = encre, linewidth = 0.5) +
+  geom_point(aes(shape = Significatif), colour = encre, fill = encre, size = 2.2, stroke = 0.8) +
+  scale_shape_manual(values = c(`TRUE` = 21, `FALSE` = 1), guide = "none") +
+  scale_x_log10(breaks = c(0.1, 0.25, 0.5, 1, 2, 4, 8, 16), labels = function(x) virg(format(x, drop0trailing = TRUE))) +
+  labs(x = "aOR [IC95 %] (échelle logarithmique)") + theme_fig
+sauver_figure(g2, "figure2_forest_plot", 8, 5.5)
+
+LEG_F1 <- "Figure 1 : Prévalence [IC95 %] des manifestations de la stigmatisation liée au VIH, par dimension"
+LEG_F2 <- "Figure 2 : Facteurs associés à la stigmatisation intériorisée : aOR [IC95 %] (régression logistique multivariée). Points pleins : p < 0,05."
+```
+
+```{r textes}
+#| include: false
+
+# --- Phrases de résultats (chiffres calculés) --------------------------------
+nn <- function(cond) c(n = sum(cond, na.rm = TRUE), N = sum(!is.na(cond)))
+pc <- function(x) paste0(fmt_num(100 * x["n"] / x["N"]), " %")
+age <- d$AGE[!is.na(d$AGE)]
+fem <- nn(d$SEXE_R == "Femme"); unif <- nn(d$UNIFORME == "Personnel en uniforme")
+vuln <- nn(d$VULN_ECO == "Au moins une partie du temps"); grp <- nn(d$GRP_SOUTIEN == "Oui")
+du <- d$DUREE_ARV_ANS[!is.na(d$DUREE_ARV_ANS)]; qd <- quantile(du, c(.25, .5, .75))
+
+TXT_POP <- paste0(
+  "Au total, ", N, " PVVIH ont été incluses (Tableau 1). L'âge moyen était de ", fmt_num(mean(age)), " ± ", fmt_num(sd(age)),
+  " ans et les femmes représentaient ", pc(fem), " des participants (", fem["n"], "/", fem["N"], "). ",
+  "Le personnel en uniforme représentait ", pc(unif), " de l'échantillon (", unif["n"], "/", unif["N"], "), les civils ", fmt_num(100 - 100 * unif[["n"]] / unif[["N"]]), " %. ",
+  "Au cours des 12 derniers mois, ", pc(vuln), " des participants (", vuln["n"], "/", vuln["N"], ") n'avaient pas pu satisfaire leurs besoins fondamentaux au moins une partie du temps. ",
+  "Seuls ", pc(grp), " (", grp["n"], "/", grp["N"], ") appartenaient à un groupe de soutien VIH. ",
+  "La durée médiane sous ARV était de ", fmt_num(qd[2]), " ans [Q1–Q3 : ", fmt_num(qd[1]), "–", fmt_num(qd[3]), "].")
+
+n_int <- sum(d$STIG_INT_BIN, na.rm = TRUE); N_int <- sum(!is.na(d$STIG_INT_BIN))
+court_int <- c(OPIN_ETRE_SALE = "l'impression d'être « sale »", OPIN_COUPABLE = "la culpabilité",
+               OPIN_HONTE = "la honte", OPIN_INUTILE = "le sentiment d'inutilité")
+ord_int <- trier(ids_dim("int"))
+TXT_INT <- paste0(
+  "La stigmatisation intériorisée concernait ", n_int, "/", N_int, " PVVIH, soit ", txt_prop(n_int, N_int), " (Tableau 4, Figure 1). ",
+  "Le sentiment le plus fréquent était ", court_int[ord_int[1]], " (", fmt_num(100 * prev(ord_int[1])), " %), suivi de ",
+  liste_fr(paste0(court_int[ord_int[-1]], " (", fmt_num(100 * vapply(ord_int[-1], prev, numeric(1))), " %)")), ". ",
+  "Le score moyen était de ", fmt_num(mean(sc), 2), " ± ", fmt_num(sd(sc), 2), " sur 4. ",
+  "Parmi les cas, ", honte_seule, " (", fmt_num(100 * honte_seule / n_int), " %) ne déclaraient que la honte. ",
+  "La cohérence interne des quatre items était ", qual_a, " (KR-20 = ", fmt_num(a_tot, 2), " ; IC95 % : ",
+  fmt_num(a_ic[1], 2), "–", fmt_num(a_ic[2], 2), " ; Tableau S1).")
+
+ext_top <- head(ordre_ext, 3)
+s_e12 <- desc_statut(d$STIG_EXT_12M_STATUT); s_ev <- desc_statut(d$STIG_EXT_LIFETIME_STATUT)
+s_s12 <- desc_statut(d$STIG_SOINS_12M_STATUT); s_sv <- desc_statut(d$STIG_SOINS_LIFETIME_STATUT)
+q328 <- desc_statut(ST$VECU_STIGMA)
+ord_ev <- trier(ids_dim("evit")); p_ev <- vapply(ord_ev, prev, numeric(1))
+TXT_AUTRES <- paste0(
+  "Au moins une forme de stigmatisation ou de discrimination externe avait été vécue par ", txt_prop(s_e12$n, s_e12$N),
+  " des participants au cours des 12 derniers mois et par ", txt_prop(s_ev$n, s_ev$N), " au cours de la vie (Tableau 2). ",
+  "Les formes les plus fréquentes au cours de la vie étaient : ",
+  liste_fr(paste0(minus1(ext_top[, 3]), " (", fmt_num(100 * vapply(paste0(ext_top[, 1], "_VIE"), prev, numeric(1))), " %)")), ". ",
+  "Dans les services de santé, ", txt_prop(s_s12$n, s_s12$N), " des participants avaient vécu au moins une expérience de stigmatisation au cours des 12 derniers mois et ",
+  txt_prop(s_sv$n, s_sv$N), " au cours de la vie (Tableau 3). ",
+  "La non-divulgation était très fréquente : ", fmt_num(100 * prev("OPIN_DIF_PARLER_SEROP")), " % des participants avaient des difficultés à parler de leur séropositivité et ",
+  fmt_num(100 * prev("OPIN_CACHE_SEROP")), " % la dissimulaient. ",
+  "Les comportements d'évitement concernaient de ", fmt_num(100 * min(p_ev)), " % à ", fmt_num(100 * max(p_ev)),
+  " % des participants selon l'item (le plus fréquent : ", minus1(libelle(ord_ev[1])), " ; Tableau 4). ",
+  "À la question générale sur une expérience de stigmatisation, seuls ", q328$n, "/", q328$N, " participants répondaient « oui ».")
+
+sig_biv <- biv$p$var[biv$p$p < ALPHA]
+TXT_BIV <- if(length(sig_biv) > 0) paste0(
+  "En analyse bivariée (Tableau 5), la stigmatisation intériorisée était associée ",
+  liste_fr(paste0(prep_a(art[sig_biv]), " (", p_txt(biv$p$p[match(sig_biv, biv$p$var)]), ")")), ".") else
+  "En analyse bivariée (Tableau 5), aucun facteur n'était associé à la stigmatisation intériorisée au seuil de 5 %."
+add_biv <- setdiff(complementaires, sig_biv)
+
+phr_a <- decrire_termes(co_a, vars_mod, dm)
+perdus_firth <- setdiff(s_conv, s_firth); perdus_rob <- setdiff(s_conv, s_rob)
+TXT_MOD <- paste0(
+  "Le modèle multivarié a porté sur ", nrow(dm), " participants (", sum(fit$y), " cas). ",
+  if(length(phr_a) > 0) paste0("Après ajustement, la stigmatisation intériorisée restait associée ", liste_fr(prep_a(phr_a)), " (Tableau 6, Figure 2). ")
+  else "Après ajustement, aucun facteur n'était associé à la stigmatisation intériorisée au seuil de 5 % (Tableau 6). ",
+  "Le modèle avait une capacité de discrimination ", if(qm$auc >= 0.8) "bonne" else if(qm$auc >= 0.7) "acceptable" else "modeste",
+  " (AUROC = ", fmt_num(qm$auc, 2), " ; IC95 % : ", fmt_num(qm$auc_lo, 2), "–", fmt_num(qm$auc_hi, 2), ") et un calibrage satisfaisant (Hosmer–Lemeshow : ",
+  p_txt(qm$hl_p), "). ",
+  if(length(perdus_firth) == 0) "Ces associations étaient retrouvées avec la régression pénalisée de Firth (Tableau S3). "
+  else paste0("Avec la régression pénalisée de Firth, l'association n'était plus significative pour ",
+              liste_fr(nom_terme(perdus_firth, vars_mod, dm)), " (Tableau S3). "),
+  if(length(perdus_rob) > 0) paste0("Avec des erreurs standards robustes au regroupement par site, l'association n'était plus significative pour ",
+              liste_fr(paste0(nom_terme(perdus_rob, vars_mod, dm), " (", p_txt(co_r$p[match(perdus_rob, co_r$terme)]), ")")), ".")
+  else "Elles restaient significatives avec des erreurs standards robustes au regroupement par site.")
+
+phr_A <- decrire_termes(co_A, vars_mod, dA, mesure = "OR")
+phr_B <- lapply(mods_B, function(m) decrire_termes(m$co, OBLIGATOIRES, d, mesure = "aOR"))
+sig_C <- names(gC$p)[gC$p < ALPHA]
+TXT_SENS <- paste0(
+  "Avec le score élargi intégrant la difficulté à parler et la dissimulation (Tableau S4), ",
+  if(length(phr_A) > 0) paste0("le score était associé ", liste_fr(prep_a(phr_A)), ". ") else "aucun facteur n'était significatif. ",
+  if(length(phr_B[[1]]) + length(phr_B[[2]]) == 0)
+    "Aucune des variables imposées n'était associée à la stigmatisation externe, ni au cours des 12 derniers mois ni au cours de la vie (Tableaux S5 et S6). "
+  else paste0("La stigmatisation externe était associée ",
+              if(length(phr_B[[1]]) > 0) paste0(liste_fr(prep_a(phr_B[[1]])), " au cours des 12 derniers mois") else "",
+              if(length(phr_B[[1]]) > 0 && length(phr_B[[2]]) > 0) ", et " else "",
+              if(length(phr_B[[2]]) > 0) paste0(liste_fr(prep_a(phr_B[[2]])), " au cours de la vie") else "",
+              " (Tableaux S5 et S6). "),
+  if(length(sig_C) > 0) paste0("Le personnel en uniforme et les civils différaient pour ", liste_fr(minus1(lab[sig_C])), " (Tableau S7).")
+  else "Aucune différence significative n'était observée entre personnel en uniforme et civils (Tableau S7).",
+  " La prévalence de la stigmatisation intériorisée variait selon la région (", p_txt(gR$p["STIG_INT_BIN"]), " ; Tableau S8).")
+if(gR$p["STIG_INT_BIN"] >= ALPHA) TXT_SENS <- sub("variait selon la région", "ne différait pas significativement selon la région", TXT_SENS)
+
+# --- Points à valider par l'équipe -------------------------------------------
+POINTS <- c(
+  if(n_disc > 0) paste0("**Concordance** : ", n_disc, " valeur(s) différente(s) du rapport descriptif (Tableau A3).")
+  else paste0("Concordance : les ", nrow(conc), " valeurs contrôlées sont identiques au rapport descriptif (Tableau A3)."),
+  if(nrow(ecarts) > 0) paste0("**Population** : ", nrow(ecarts), " écart(s) entre la liste des 213 et les critères recalculés (dates de début d'ARV, Tableau A2)."),
+  if(length(item_hausse) > 0) paste0("**Item « ", paste(minus1(libelle(item_hausse)), collapse = ", "), " »** : son retrait ferait passer le KR-20 de ",
+                                    fmt_num(a_tot, 2), " à ", fmt_num(max(alpha_sup), 2), ". Aucun item retiré ; ", honte_seule,
+                                    " cas reposent sur la seule honte."),
+  if(epv < 10) paste0("**EPV = ", fmt_num(epv), "** (< 10) : Firth fourni en parallèle (Tableau S3) ; résultats ",
+                      if(length(perdus_firth) == 0) "concordants." else "partiellement différents."),
+  if(length(perdus_rob) > 0) paste0("**Erreurs standards robustes par site** : perte de significativité pour ", liste_fr(nom_terme(perdus_rob, vars_mod, dm)), "."),
+  "**Éducation** : 3 catégories proposées (formation professionnelle et supérieur trop petits, Tableau A6).",
+  paste0("**Situation professionnelle** : ", if(SITPROF_REGROUPE) "retraité et sans emploi regroupés" else "4 catégories conservées",
+         if(!"SITPROF" %in% vars_mod) " ; non retenue dans le modèle (p bivarié ≥ 0,20)." else "."),
+  "**Statut VIH du partenaire** : bivarié seulement (non défini sans partenaire).",
+  if(nrow(paires_fortes) > 0) paste0("**Covariables liées** : ", paste(unique(apply(paires_fortes, 1, function(z)
+    paste0(lab_court[vars_mod[z[1]]], "–", lab_court[vars_mod[z[2]]], " (", fmt_num(am[z[1], z[2]], 2), ")"))), collapse = " ; "),
+    if(all(vif_eq <= VIF_SEUIL)) " ; tous les VIF ≤ 5." else "."),
+  if(any(vif_eq > VIF_SEUIL)) paste0("**VIF > ", VIF_SEUIL, "** : ", paste(lab_court[rownames(vf)[vif_eq > VIF_SEUIL]], collapse = ", "), "."),
+  if(max_manq >= 0.05) "**Données manquantes ≥ 5 %** pour au moins une variable : discuter avant toute imputation."
+)
+```
+
+<!-- Ce document est généré automatiquement à partir de la base source. Les sections 1 à 3 sont prêtes pour l'article : chaque chiffre du texte est calculé par le script. La section 4 est destinée à l'équipe et ne doit pas être publiée. Les tableaux et figures de l'article sont aussi fournis dans des fichiers Word séparés (dossier `r DIR_SORTIES`). -->
+
+# Méthodes : analyse statistique
+
+Les analyses ont porté sur les `r N` PVVIH de la population d'étude. Les réponses « Pas de réponse » ont été considérées comme manquantes. Les réponses « Non applicable » ont été exclues du dénominateur, sans être recodées en « Non ».
+
+Le critère de jugement principal était la stigmatisation intériorisée, définie par une réponse positive à au moins un des quatre items suivants : sentiment de honte, culpabilité, impression d'être « sale » et sentiment d'inutilité du fait du VIH. La cohérence interne de ces items a été évaluée par le coefficient KR-20 et les corrélations tétrachoriques.
+
+Les indicateurs secondaires étaient la stigmatisation externe au cours des 12 derniers mois et au cours de la vie (11 items), la stigmatisation dans les services de santé (12 derniers mois : 8 items ; vie entière : 7 items), la difficulté à parler de sa séropositivité et la dissimulation du statut. Chaque indicateur composite valait 1 si au moins un item était positif, 0 si aucun ne l'était et qu'au moins une réponse « Non » était valide, et était considéré comme manquant sinon. Les comportements d'évitement ont été décrits item par item.
+
+Les proportions sont présentées avec leur intervalle de confiance à 95 % (IC95 %, méthode de Wilson). Les comparaisons ont utilisé le test du χ² ou, lorsque ses conditions n'étaient pas remplies, le test exact de Fisher. Les odds ratios bruts (ORb) et ajustés (aOR) ont été estimés par régression logistique. Le modèle multivarié incluait a priori l'âge, le sexe, la catégorie (personnel en uniforme ou civil), le niveau d'éducation, la vulnérabilité économique et l'appartenance à un groupe de soutien VIH, ainsi que les variables associées à p < `r fmt_num(SEUIL_SELECTION, 2)` en analyse bivariée, sans sélection pas-à-pas. `r if(max_manq < 0.05) "Les données manquantes étant inférieures à 5 % pour chaque variable, l'analyse a porté sur les cas complets." else "L'analyse a porté sur les cas complets."` La colinéarité a été vérifiée par les facteurs d'inflation de la variance. La qualité du modèle a été évaluée par l'aire sous la courbe ROC (AUROC), le R² de Nagelkerke et le test de Hosmer–Lemeshow.
+
+`r if(epv < 10) "Le nombre d'événements par paramètre étant inférieur à 10, le modèle a été comparé à une régression logistique pénalisée de Firth." else "Le modèle a été comparé à une régression logistique pénalisée de Firth."` Des erreurs standards robustes au regroupement par site ont également été estimées. Trois analyses de sensibilité ont été conduites : (A) un score élargi (0–6) ajoutant la difficulté à parler et la dissimulation, analysé par régression logistique ordinale ; (B) les facteurs associés à la stigmatisation externe, par régression de Firth ; (C) une comparaison entre personnel en uniforme et civils. La stigmatisation dans les soins au cours des 12 derniers mois, trop rare, n'a fait l'objet que d'analyses bivariées.
+
+Le seuil de significativité était fixé à 5 % (tests bilatéraux). Les analyses ont été réalisées avec R version `r paste(R.version$major, R.version$minor, sep = ".")`.
+
+# Résultats
+
+<!-- ## Texte -->
+
+**Caractéristiques des participants.** `r TXT_POP`
+
+**Stigmatisation intériorisée.** `r TXT_INT`
+
+**Autres dimensions.** `r TXT_AUTRES`
+
+**Facteurs associés à la stigmatisation intériorisée.** `r TXT_BIV` `r TXT_MOD`
+
+**Analyses de sensibilité.** `r TXT_SENS`
+
+## Tableaux
+
+```{r afficher-tableaux}
+#| results: asis
+montrer("T1", "T2", "T3", "T4", "T5", "T6")
+```
+
+## Figures
+
+```{r fig1}
+#| fig-cap: !expr LEG_F1
+#| fig-height: 6.5
+print(g1)
+```
+
+```{r fig2}
+#| fig-cap: !expr LEG_F2
+#| fig-height: 5.5
+print(g2)
+```
+
+# Tableaux complémentaires
+
+```{r afficher-supplementaire}
+#| results: asis
+montrer(paste0("S", 1:10))
+```
+
+<!-- # Annexe : contrôles et points à valider (ne pas publier) -->
+
+<!-- ## Points à valider avec les investigateurs -->
+
+```{r points}
+#| eval: false
+#| results: asis
+cat(paste0("- ", POINTS, collapse = "\n"), "\n")
+```
+
+<!-- ## Contrôles -->
+
+```{r afficher-annexe}
+#| eval: false
+#| results: asis
+montrer(intersect(paste0("A", 1:9), names(TAB)))
+```
+
+```{r export}
+#| eval: false
+#| include: false
+
+# Excel : un onglet par tableau
+ordre_tab <- intersect(c(paste0("T", 1:6), paste0("S", 1:10), paste0("A", 1:9)), names(TAB))
+writexl::write_xlsx(lapply(TAB[ordre_tab], `[[`, "df"),
+                    file.path(DIR_SORTIES, paste0(format(Sys.Date(), "%Y-%m-%d"), "_Tableaux_article1_stigmatisation.xlsx")))
+
+# Word séparés : (1) tableaux et figures de l'article ; (2) tableaux complémentaires
+exporter_word <- function(ids, fichier, figures = list()) {
+  doc <- officer::read_docx()
+  titre_par <- function(doc, x) body_add_fpar(doc, fpar(ftext(x, fp_text(bold = TRUE, font.size = 10, font.family = "Arial"))))
+  section <- function(doc, orient) body_end_block_section(doc, block_section(
+    prop_section(page_size = page_size(orient = orient), type = "nextPage")))
+  for(id in ids) {
+    if(TAB[[id]]$paysage) {
+      # fin de la section portrait précédente, tableau en paysage, puis retour au portrait
+      doc <- section(doc, "portrait") %>% titre_par(TAB[[id]]$titre) %>% body_add_flextable(TAB[[id]]$ft) %>% section("landscape")
+    } else {
+      doc <- titre_par(doc, TAB[[id]]$titre) %>% body_add_flextable(TAB[[id]]$ft) %>% body_add_break()
+    }
+  }
+  for(fg in figures) {
+    doc <- body_add_img(doc, src = fg$png, width = 6.5, height = 6.5 * fg$h / fg$w) %>%
+      body_add_fpar(fpar(ftext(fg$legende, fp_text(font.size = 9, font.family = "Arial")))) %>% body_add_break()
+  }
+  print(doc, target = fichier)
+}
+exporter_word(paste0("T", 1:6), file.path(DIR_SORTIES, "Article1_tableaux_figures.docx"),
+              figures = list(list(png = file.path(DIR_SORTIES, "figure1_prevalences.png"), w = 8, h = 6, legende = LEG_F1),
+                             list(png = file.path(DIR_SORTIES, "figure2_forest_plot.png"), w = 8, h = 5.5, legende = LEG_F2)))
+exporter_word(paste0("S", 1:10), file.path(DIR_SORTIES, "Article1_tableaux_complementaires.docx"))
+
+save(d, dm, fit, fit_f, items, ST, file = file.path(DIR_SORTIES, "donnees_article1.RData"))
+```
