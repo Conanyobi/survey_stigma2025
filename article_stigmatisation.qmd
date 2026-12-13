@@ -5,6 +5,16 @@ author: "Dr YEBOUE Konan Maxime"
 date: today
 lang: fr
 format:
+  # Premier format = page affichée par Connect Cloud ; le Word reste téléchargeable depuis la page
+  html:
+    toc: true
+    toc-title: "Sommaire"
+    toc-depth: 2
+    number-sections: true
+    embed-resources: true
+    fig-width: 8
+    fig-height: 6
+    fig-dpi: 150
   docx:
     reference-doc: reference.docx
     toc: false
